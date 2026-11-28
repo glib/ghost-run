@@ -9,6 +9,11 @@
 //! Runs sent to Resolve from the Library or Tracks come here too: overlays already
 //! rendered for the run's current markers are used as they are, the rest are
 //! rendered first, then they all go to Resolve together.
+//!
+//! Above them, the other pages' work (#52): the Library's copies, proxies,
+//! previews and marker placing, and the Videos page bringing footage back,
+//! each with its progress and Stop (`Shared::task_start`). They still run on
+//! their pages' own workers; the drawer is where they're all seen.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -27,7 +32,7 @@ use timer_core::TimerDatabase;
 use timer_core::overlay::{ComparisonMode, OverlayPayload, SelectedRun, overlay_payload};
 use timer_render::job::{self, RenderError, Spec};
 
-use crate::shared::{Change, ResolveTarget, Shared};
+use crate::shared::{Change, ResolveTarget, Shared, Task, TaskState};
 
 /// A render for the worker.
 struct Job {
@@ -104,7 +109,23 @@ struct Page {
     replies: mpsc::Sender<Reply>,
     /// The sidebar's one-line summary of the jobs.
     activity: gtk::Label,
+    /// The other pages' tasks: the section, its list, and each row shown
+    /// (key, state, row, bar) to update in place.
+    tasks_section: gtk::Box,
+    tasks_list: gtk::ListBox,
+    task_rows: TaskRows,
 }
+
+type TaskRows = Rc<
+    RefCell<
+        Vec<(
+            &'static str,
+            TaskState,
+            adw::ActionRow,
+            Option<gtk::ProgressBar>,
+        )>,
+    >,
+>;
 
 /// The drawer's content. `activity` is kept to a short summary ("2 to
 /// render", "3 done"); `close` hides the drawer.
@@ -112,7 +133,10 @@ pub fn page(shared: &Shared, activity: gtk::Label, close: impl Fn() + 'static) -
     let (jobs, replies, reply_tx) = worker();
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let header = adw::HeaderBar::new();
-    header.set_title_widget(Some(&adw::WindowTitle::new("Jobs", "Overlays and Resolve")));
+    header.set_title_widget(Some(&adw::WindowTitle::new(
+        "Jobs",
+        "Copies, proxies, overlays and Resolve",
+    )));
     header.set_show_start_title_buttons(false);
     let close_button = gtk::Button::from_icon_name("go-next-symbolic");
     close_button.set_tooltip_text(Some("Hide jobs"));
@@ -123,6 +147,29 @@ pub fn page(shared: &Shared, activity: gtk::Label, close: impl Fn() + 'static) -
     let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
     content.add_css_class("content");
     content.set_vexpand(true);
+
+    let tasks_section = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let tasks_head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let tasks_title = label("Library and Videos", "heading");
+    tasks_title.set_hexpand(true);
+    tasks_head.append(&tasks_title);
+    let tasks_clear = button("Clear done");
+    tasks_clear.add_css_class("flat");
+    tasks_clear.set_tooltip_text(Some(
+        "Take finished copies, proxies and previews off the list",
+    ));
+    tasks_head.append(&tasks_clear);
+    tasks_section.append(&tasks_head);
+    let tasks_list = gtk::ListBox::new();
+    tasks_list.add_css_class("boxed-list");
+    tasks_list.set_selection_mode(gtk::SelectionMode::None);
+    tasks_section.append(&tasks_list);
+    tasks_section.set_visible(false);
+    content.append(&tasks_section);
+    {
+        let shared = shared.clone();
+        tasks_clear.connect_clicked(move |_| shared.tasks_clear_done());
+    }
 
     // What renders will look like and where they go; changed in Settings.
     let where_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -240,6 +287,9 @@ pub fn page(shared: &Shared, activity: gtk::Label, close: impl Fn() + 'static) -
         new_project: new_project.clone(),
         replies: reply_tx,
         activity,
+        tasks_section,
+        tasks_list,
+        task_rows: Rc::default(),
     };
 
     let p = page.clone();
@@ -303,6 +353,10 @@ pub fn page(shared: &Shared, activity: gtk::Label, close: impl Fn() + 'static) -
     });
     let p = page.clone();
     shared.subscribe(move |change| {
+        if change == Change::Tasks {
+            show_tasks(&p);
+            return;
+        }
         if change == Change::Render {
             let ids = p.shared.take_runs_to_render();
             queue(&p, &ids);
@@ -341,7 +395,119 @@ pub fn page(shared: &Shared, activity: gtk::Label, close: impl Fn() + 'static) -
 
     show_folder(&page);
     show(&page);
+    show_tasks(&page);
     root.upcast()
+}
+
+/// Shows the other pages' tasks: in place when only their progress moved,
+/// else rebuilt.
+fn show_tasks(p: &Page) {
+    let tasks = p.shared.tasks();
+    p.tasks_section.set_visible(!tasks.is_empty());
+    let same = {
+        let rows = p.task_rows.borrow();
+        rows.len() == tasks.len()
+            && rows
+                .iter()
+                .zip(&tasks)
+                .all(|((key, state, _, _), t)| *key == t.key && *state == t.state)
+    };
+    if same {
+        for ((_, _, row, bar), t) in p.task_rows.borrow().iter().zip(&tasks) {
+            row.set_subtitle(&t.detail);
+            if let Some(bar) = bar {
+                set_bar(bar, t.fraction);
+            }
+        }
+    } else {
+        while let Some(row) = p.tasks_list.first_child() {
+            p.tasks_list.remove(&row);
+        }
+        let mut rows = p.task_rows.borrow_mut();
+        rows.clear();
+        for t in &tasks {
+            let (row, bar) = task_row(p, t);
+            p.tasks_list.append(&row);
+            rows.push((t.key, t.state.clone(), row, bar));
+        }
+    }
+    show_activity(p);
+}
+
+fn set_bar(bar: &gtk::ProgressBar, fraction: Option<f64>) {
+    match fraction {
+        Some(f) => bar.set_fraction(f.clamp(0.0, 1.0)),
+        None => bar.pulse(),
+    }
+}
+
+/// A task's row: its progress and Stop while it runs, a close button after.
+fn task_row(p: &Page, t: &Task) -> (adw::ActionRow, Option<gtk::ProgressBar>) {
+    let row = adw::ActionRow::builder()
+        .title(&t.title)
+        .subtitle(&t.detail)
+        .subtitle_lines(3)
+        .build();
+    let mut bar = None;
+    match t.state {
+        TaskState::Running => {
+            let b = gtk::ProgressBar::new();
+            b.set_valign(gtk::Align::Center);
+            b.set_width_request(120);
+            set_bar(&b, t.fraction);
+            row.add_suffix(&b);
+            bar = Some(b);
+            if t.can_stop() {
+                let stop = button("Stop");
+                stop.set_valign(gtk::Align::Center);
+                let (shared, key) = (p.shared.clone(), t.key);
+                stop.connect_clicked(move |b| {
+                    b.set_sensitive(false);
+                    shared.task_stop(key);
+                });
+                row.add_suffix(&stop);
+            }
+        }
+        TaskState::Done | TaskState::Failed => {
+            row.add_css_class(if t.state == TaskState::Done {
+                "success"
+            } else {
+                "error"
+            });
+            let remove = gtk::Button::from_icon_name("window-close-symbolic");
+            remove.set_tooltip_text(Some("Take it off the list"));
+            remove.add_css_class("flat");
+            remove.set_valign(gtk::Align::Center);
+            let (shared, key) = (p.shared.clone(), t.key);
+            remove.connect_clicked(move |_| shared.task_remove(key));
+            row.add_suffix(&remove);
+        }
+    }
+    (row, bar)
+}
+
+/// The sidebar's summary: the pages' running tasks, then the renders.
+fn show_activity(p: &Page) {
+    let tasks = p.shared.tasks();
+    let renders = activity_text(&p.state.borrow().items);
+    p.activity.set_text(&combined_activity(&tasks, &renders));
+}
+
+fn combined_activity(tasks: &[Task], renders: &str) -> String {
+    let running: Vec<&Task> = tasks
+        .iter()
+        .filter(|t| t.state == TaskState::Running)
+        .collect();
+    let tasks_text = match running.as_slice() {
+        [] => String::new(),
+        [one] => one.title.clone(),
+        many => format!("{} running", many.len()),
+    };
+    [tasks_text.as_str(), renders]
+        .into_iter()
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 type Worker = (
@@ -1355,8 +1521,8 @@ fn activity_text(items: &[Item]) -> String {
 }
 
 fn show(p: &Page) {
+    show_activity(p);
     let s = p.state.borrow();
-    p.activity.set_text(&activity_text(&s.items));
     p.views
         .set_visible_child_name(if s.items.is_empty() { "empty" } else { "list" });
     while let Some(row) = p.list.first_child() {
@@ -1468,6 +1634,21 @@ fn button(title: &str) -> gtk::Button {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_sidebar_names_running_tasks_before_renders() {
+        let copying = Task::for_test("library", "Copying 3 clips here", TaskState::Running);
+        let opening = Task::for_test("videos", "Pointing X at its footage", TaskState::Running);
+        let done = Task::for_test("library", "Making 2 proxies", TaskState::Done);
+        assert_eq!(combined_activity(&[], ""), "");
+        assert_eq!(combined_activity(&[], "2 to render"), "2 to render");
+        assert_eq!(
+            combined_activity(std::slice::from_ref(&copying), "2 to render"),
+            "Copying 3 clips here · 2 to render"
+        );
+        assert_eq!(combined_activity(&[copying, opening], ""), "2 running");
+        assert_eq!(combined_activity(&[done], "1 done"), "1 done");
+    }
 
     #[test]
     fn uses_overlays_that_are_up_to_date_and_renders_the_rest() {

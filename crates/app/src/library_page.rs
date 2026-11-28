@@ -75,6 +75,9 @@ enum Reply {
     Backups(HashMap<PathBuf, Backup>),
     /// A clip's thumbnail: the clip, the PNG.
     Thumb(PathBuf, PathBuf),
+    /// A clip's filmstrip (#62): the clip, the PNG, or None if none could
+    /// be made.
+    Strip(PathBuf, Option<PathBuf>),
     Done(String),
     Error(String),
 }
@@ -164,6 +167,10 @@ struct State {
     thumbs: HashMap<PathBuf, PathBuf>,
     /// Asked for, not made yet.
     thumbs_asked: HashSet<PathBuf>,
+    /// Clip path → its filmstrip, once made (None: none could be).
+    strips: HashMap<PathBuf, Option<PathBuf>>,
+    /// Filmstrips asked for, not made yet.
+    strips_asked: HashSet<PathBuf>,
     /// Untimed clips whose Strava track passes a course's start: the
     /// course's name and how far into the clip.
     strava_hints: HashMap<PathBuf, (String, f64)>,
@@ -202,6 +209,8 @@ struct Page {
     uncollect: gtk::Button,
     /// Clips whose thumbnails to make: path, file to read.
     thumbs_tx: mpsc::Sender<(PathBuf, PathBuf)>,
+    /// Clips whose filmstrips to make: path, file to read, its seconds.
+    strips_tx: mpsc::Sender<(PathBuf, PathBuf, f64)>,
     /// The thumbnail pictures bound now, by clip path.
     pictures: Rc<RefCell<HashMap<PathBuf, gtk::Picture>>>,
     /// Set while the course list is rebuilt, so its selection isn't taken as a click.
@@ -241,6 +250,7 @@ fn library_view(shared: &Shared) -> (gtk::Widget, gtk::Widget) {
     let (tx, commands) = mpsc::channel();
     let (replies, rx) = mpsc::channel();
     let replies_for_thumbs = replies.clone();
+    let replies_for_strips = replies.clone();
     let cancel = Cancel::default();
     worker(commands, replies, cancel.clone());
 
@@ -447,6 +457,8 @@ fn library_view(shared: &Shared) -> (gtk::Widget, gtk::Widget) {
             rides: Vec::new(),
             thumbs: HashMap::new(),
             thumbs_asked: HashSet::new(),
+            strips: HashMap::new(),
+            strips_asked: HashSet::new(),
             strava_hints: HashMap::new(),
         })),
         store: store.clone(),
@@ -476,6 +488,7 @@ fn library_view(shared: &Shared) -> (gtk::Widget, gtk::Widget) {
         rename: rename.clone(),
         uncollect: organise_items[7].clone(),
         thumbs_tx: thumbs_worker(replies_for_thumbs),
+        strips_tx: strips_worker(replies_for_strips),
         pictures: Rc::default(),
         filling: Rc::default(),
     };
@@ -609,7 +622,8 @@ fn library_view(shared: &Shared) -> (gtk::Widget, gtk::Widget) {
             | Change::Render
             | Change::Resolve
             | Change::BuildVideo
-            | Change::ShowVideo => return,
+            | Change::ShowVideo
+            | Change::Tasks => return,
             // After an import, show what needs checking.
             Change::ShowLibrary => {
                 if !p.state.borrow().drafted.is_empty() {
@@ -1209,6 +1223,14 @@ fn start_auto_for(p: &Page, paths: &[PathBuf], quiet: bool) {
     ));
     p.progress.set_visible(true);
     refresh_controls(p);
+    task(
+        p,
+        &format!(
+            "Placing markers in {} {}",
+            jobs.len(),
+            plural(jobs.len(), "clip", "clips")
+        ),
+    );
     let roots = p.state.borrow().roots.clone();
     let _ = p.tx.send(Command::AutoPlace(jobs, references, roots));
 }
@@ -1255,12 +1277,25 @@ fn handle(p: &Page, reply: Reply) {
             s.thumbs_asked.remove(&path);
             s.thumbs.insert(path, png);
         }
+        Reply::Strip(path, png) => {
+            let mut s = p.state.borrow_mut();
+            s.strips_asked.remove(&path);
+            s.strips.insert(path.clone(), png);
+            drop(s);
+            // Showing "Making a filmstrip…" now: show the strip instead.
+            if let Some(picture) = p.pictures.borrow().get(&path)
+                && *picture.widget_name() == *path.to_string_lossy()
+            {
+                picture.trigger_tooltip_query();
+            }
+        }
         Reply::Backups(backups) => {
             p.state.borrow_mut().backups = backups;
             fill_courses(p);
             refill(p);
         }
         Reply::Status(text, fraction) => {
+            p.shared.task_progress(TASK, &text, fraction);
             p.status.set_text(&text);
             p.progress.set_visible(true);
             match fraction {
@@ -1279,12 +1314,24 @@ fn handle(p: &Page, reply: Reply) {
             p.state.borrow_mut().making.remove(&path);
             refill(p);
         }
-        Reply::Done(text) | Reply::Error(text) => {
+        reply @ (Reply::Done(_) | Reply::Error(_)) => {
+            let (ok, text) = match reply {
+                Reply::Done(t) => (true, t),
+                Reply::Error(t) => (false, t),
+                _ => unreachable!(),
+            };
             let mut s = p.state.borrow_mut();
             s.busy = false;
             s.making.clear();
             s.queued.clear();
             let was_scan = std::mem::take(&mut s.scanning);
+            // A scan that went as usual leaves nothing in the drawer: it
+            // happens by itself, after imports and every hour.
+            if was_scan && ok {
+                p.shared.task_remove(TASK);
+            } else {
+                p.shared.task_finish(TASK, ok, &text);
+            }
             let rescan = s.rescan_wanted;
             let imported = if was_scan && !rescan {
                 std::mem::take(&mut s.pending_auto)
@@ -1335,6 +1382,14 @@ fn start_scan(p: &Page) {
             run_database: p.shared.settings().run_database.clone(),
         });
     let background = p.shared.settings().background_previews();
+    task(
+        p,
+        if background {
+            "Scanning footage, then making previews"
+        } else {
+            "Scanning footage"
+        },
+    );
     let _ =
         p.tx.send(Command::Scan(folders, roots, backup_to, background));
 }
@@ -1396,6 +1451,14 @@ fn confirm_proxies(p: &Page) {
         s.queued = queue.iter().map(|(path, _, _)| path.clone()).collect();
         drop(s);
         refill(&p2);
+        task(
+            &p2,
+            &format!(
+                "Making {} {}",
+                queue.len(),
+                plural(queue.len(), "proxy", "proxies")
+            ),
+        );
         let _ = p2.tx.send(Command::Proxies(queue.clone()));
     });
     dialog.present(Some(&p.window));
@@ -1548,6 +1611,21 @@ fn table(p: &Page) -> gtk::ColumnView {
                 picture.set_size_request(64, 36);
                 picture.set_content_fit(gtk::ContentFit::Cover);
                 picture.add_css_class("thumb");
+                picture.set_has_tooltip(true);
+                {
+                    let page = page.clone();
+                    let weak = li.downgrade();
+                    picture.connect_query_tooltip(move |_, _, _, _, tooltip| {
+                        let Some(li) = weak.upgrade() else {
+                            return false;
+                        };
+                        let Some(object) = li.item().and_downcast::<glib::BoxedAnyObject>() else {
+                            return false;
+                        };
+                        let clip = object.borrow::<Clip>();
+                        filmstrip_tooltip(&page, &clip, tooltip)
+                    });
+                }
                 row.append(&picture);
                 // When it was (or its ride's name) over the file name.
                 let names = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -2070,6 +2148,14 @@ fn start_hydrate(p: &Page) {
     p.status.set_text("Copying from the NAS…");
     p.progress.set_visible(true);
     refresh_controls(p);
+    task(
+        p,
+        &format!(
+            "Copying {} {} here",
+            clips.len(),
+            plural(clips.len(), "clip", "clips")
+        ),
+    );
     let _ = p.tx.send(Command::Hydrate(clips, roots));
 }
 
@@ -2622,6 +2708,88 @@ fn rename_selected(p: &Page) {
         }
         _ => {}
     }
+}
+
+/// The Library's key in the jobs drawer's task list.
+const TASK: &str = "library";
+
+/// Lists the work just sent to the worker in the jobs drawer (#52), whose
+/// Stop stops it like the Library's own.
+fn task(p: &Page, title: &str) {
+    let cancel = p.cancel.clone();
+    p.shared.task_start(
+        TASK,
+        title,
+        Some(Rc::new(move || cancel.store(true, Ordering::Relaxed))),
+    );
+}
+
+/// Fills a thumbnail's tooltip with the clip's filmstrip (#62), asking for
+/// it the first time; false (no tooltip) for a clip with no length or whose
+/// strip couldn't be made.
+fn filmstrip_tooltip(p: &Page, clip: &Clip, tooltip: &gtk::Tooltip) -> bool {
+    let Some(seconds) = clip
+        .info
+        .as_ref()
+        .and_then(|i| i.duration_seconds)
+        .filter(|s| *s > 0.0)
+    else {
+        return false;
+    };
+    let mut s = p.state.borrow_mut();
+    match s.strips.get(&clip.path) {
+        Some(Some(png)) => {
+            let picture = gtk::Picture::for_filename(png);
+            picture.set_can_shrink(true);
+            picture.set_content_fit(gtk::ContentFit::Contain);
+            // Half size: eight 16:9 frames at 45 px high.
+            picture.set_size_request(
+                (library::thumbs::STRIP_FRAMES as i32) * 80,
+                (library::thumbs::HEIGHT / 2) as i32,
+            );
+            tooltip.set_custom(Some(&picture));
+            true
+        }
+        Some(None) => false,
+        None => {
+            if s.strips_asked.insert(clip.path.clone()) {
+                let _ = p
+                    .strips_tx
+                    .send((clip.path.clone(), clip.frames_from(), seconds));
+            }
+            tooltip.set_text(Some("Making a filmstrip…"));
+            true
+        }
+    }
+}
+
+/// Makes filmstrips on a thread of its own, the most recently asked first,
+/// and sends each back as [`Reply::Strip`].
+fn strips_worker(replies: mpsc::Sender<Reply>) -> mpsc::Sender<(PathBuf, PathBuf, f64)> {
+    let (tx, rx) = mpsc::channel::<(PathBuf, PathBuf, f64)>();
+    std::thread::spawn(move || {
+        let cache = library::thumbs::cache_dir();
+        let mut wanted: Vec<(PathBuf, PathBuf, f64)> = Vec::new();
+        loop {
+            if wanted.is_empty() {
+                match rx.recv() {
+                    Ok(job) => wanted.push(job),
+                    Err(_) => return,
+                }
+            }
+            wanted.extend(rx.try_iter());
+            let Some((clip, source, seconds)) = wanted.pop() else {
+                continue;
+            };
+            let png = library::thumbs::filmstrip(&source, seconds, &cache)
+                .map_err(|e| eprintln!("Filmstrip: {e:#}"))
+                .ok();
+            if replies.send(Reply::Strip(clip, png)).is_err() {
+                return;
+            }
+        }
+    });
+    tx
 }
 
 /// Makes thumbnails on a thread of its own, the most recently asked first

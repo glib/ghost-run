@@ -36,6 +36,49 @@ pub enum Change {
     Catalog,
     /// An update was found, installed or failed (`crate::updates`).
     Update,
+    /// A page's task started, moved on or ended ([`Shared::task_start`]):
+    /// the jobs drawer shows them.
+    Tasks,
+}
+
+/// Where a page's task is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TaskState {
+    Running,
+    Done,
+    Failed,
+}
+
+/// Work a page runs on its own worker (copying clips down, making proxies
+/// or previews…), as the jobs drawer lists it (#52). One per page at a
+/// time, keyed by the page.
+#[derive(Clone)]
+pub struct Task {
+    pub key: &'static str,
+    pub title: String,
+    /// What it's doing now, or how it ended.
+    pub detail: String,
+    pub fraction: Option<f64>,
+    pub state: TaskState,
+    stop: Option<Rc<dyn Fn()>>,
+}
+
+impl Task {
+    #[cfg(test)]
+    pub fn for_test(key: &'static str, title: &str, state: TaskState) -> Self {
+        Task {
+            key,
+            title: title.into(),
+            detail: String::new(),
+            fraction: None,
+            state,
+            stop: None,
+        }
+    }
+
+    pub fn can_stop(&self) -> bool {
+        self.state == TaskState::Running && self.stop.is_some()
+    }
 }
 
 /// Where runs sent to Resolve go.
@@ -71,6 +114,8 @@ pub struct Shared {
     to_build: Rc<RefCell<Option<i64>>>,
     /// The video to show, for the Videos page to take.
     to_show: Rc<RefCell<Option<i64>>>,
+    /// The pages' tasks, oldest first, for the jobs drawer.
+    tasks: Rc<RefCell<Vec<Task>>>,
 }
 
 impl Shared {
@@ -93,6 +138,7 @@ impl Shared {
             imported: Rc::default(),
             to_build: Rc::default(),
             to_show: Rc::default(),
+            tasks: Rc::default(),
         }
     }
 
@@ -199,6 +245,98 @@ impl Shared {
     /// The originals just imported, once.
     pub fn take_imported(&self) -> Vec<std::path::PathBuf> {
         std::mem::take(&mut self.imported.borrow_mut())
+    }
+
+    /// Starts (or restarts) page `key`'s task; `stop`, if given, is what
+    /// the drawer's Stop does.
+    pub fn task_start(&self, key: &'static str, title: &str, stop: Option<Rc<dyn Fn()>>) {
+        let mut tasks = self.tasks.borrow_mut();
+        tasks.retain(|t| t.key != key);
+        tasks.push(Task {
+            key,
+            title: title.to_owned(),
+            detail: String::new(),
+            fraction: None,
+            state: TaskState::Running,
+            stop,
+        });
+        drop(tasks);
+        self.notify(Change::Tasks);
+    }
+
+    /// What page `key`'s running task is doing now.
+    pub fn task_progress(&self, key: &str, detail: &str, fraction: Option<f64>) {
+        let mut tasks = self.tasks.borrow_mut();
+        let Some(t) = tasks
+            .iter_mut()
+            .find(|t| t.key == key && t.state == TaskState::Running)
+        else {
+            return;
+        };
+        t.detail = detail.to_owned();
+        t.fraction = fraction;
+        drop(tasks);
+        self.notify(Change::Tasks);
+    }
+
+    /// Ends page `key`'s running task, saying how.
+    pub fn task_finish(&self, key: &str, ok: bool, detail: &str) {
+        let mut tasks = self.tasks.borrow_mut();
+        let Some(t) = tasks
+            .iter_mut()
+            .find(|t| t.key == key && t.state == TaskState::Running)
+        else {
+            return;
+        };
+        t.state = if ok {
+            TaskState::Done
+        } else {
+            TaskState::Failed
+        };
+        t.detail = detail.to_owned();
+        t.fraction = None;
+        t.stop = None;
+        drop(tasks);
+        self.notify(Change::Tasks);
+    }
+
+    /// Takes page `key`'s task off the list.
+    pub fn task_remove(&self, key: &str) {
+        let had = {
+            let mut tasks = self.tasks.borrow_mut();
+            let before = tasks.len();
+            tasks.retain(|t| t.key != key);
+            tasks.len() != before
+        };
+        if had {
+            self.notify(Change::Tasks);
+        }
+    }
+
+    /// Takes every finished task off the list.
+    pub fn tasks_clear_done(&self) {
+        self.tasks
+            .borrow_mut()
+            .retain(|t| t.state == TaskState::Running);
+        self.notify(Change::Tasks);
+    }
+
+    /// Stops page `key`'s task, if it can be.
+    pub fn task_stop(&self, key: &str) {
+        let stop = self
+            .tasks
+            .borrow()
+            .iter()
+            .find(|t| t.key == key && t.can_stop())
+            .and_then(|t| t.stop.clone());
+        if let Some(stop) = stop {
+            stop();
+        }
+    }
+
+    /// The pages' tasks now.
+    pub fn tasks(&self) -> Vec<Task> {
+        self.tasks.borrow().clone()
     }
 
     pub fn notify(&self, change: Change) {
