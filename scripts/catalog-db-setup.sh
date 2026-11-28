@@ -18,12 +18,72 @@
 # that was added, and the password stays as it is.
 set -eu
 
+usage() {
+	echo "usage: catalog-db-setup.sh [--resolve] [network]" >&2
+	echo "  network: who may connect, an address range such as 192.168.1.0/24" >&2
+}
+
+# Every argument is checked before anything changes: an older copy of this
+# script took --resolve as the network, reset the password and wrote it
+# into pg_hba.conf as a host name (#81).
 resolve_only=
-if [ "${1:-}" = --resolve ]; then
-	resolve_only=1
-	shift
+network=
+for arg in "$@"; do
+	case "$arg" in
+	--resolve) resolve_only=1 ;;
+	-h | --help)
+		usage
+		exit 0
+		;;
+	-*)
+		echo "Unknown option: $arg" >&2
+		usage
+		exit 2
+		;;
+	*)
+		if [ -n "$network" ]; then
+			echo "Only one network, please (got $network and $arg)." >&2
+			usage
+			exit 2
+		fi
+		network=$arg
+		;;
+	esac
+done
+network="${network:-192.168.1.0/24}"
+
+# An IPv4 range (a.b.c.d/n) or an IPv6 one (hex and colons/n).
+is_range() {
+	addr=${1%/*}
+	bits=${1##*/}
+	[ "$addr" != "$1" ] || return 1
+	case "$bits" in
+	'' | *[!0-9]*) return 1 ;;
+	esac
+	case "$addr" in
+	*:*)
+		case "$addr" in *[!0-9a-fA-F:]*) return 1 ;; esac
+		[ "$bits" -le 128 ]
+		;;
+	*)
+		echo "$addr" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || return 1
+		old_ifs=$IFS
+		IFS=.
+		# shellcheck disable=SC2086 # split on the dots on purpose
+		set -- $addr
+		IFS=$old_ifs
+		for part in "$@"; do
+			[ "$part" -le 255 ] || return 1
+		done
+		[ "$bits" -le 32 ]
+		;;
+	esac
+}
+if ! is_range "$network"; then
+	echo "Not an address range: $network (for example 192.168.1.0/24)." >&2
+	usage
+	exit 2
 fi
-network="${1:-192.168.1.0/24}"
 role=ghost_run
 db=ghost_run
 

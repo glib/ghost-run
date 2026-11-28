@@ -116,6 +116,9 @@ fn fill(shared: &Shared, group: &adw::PreferencesGroup, rows: &Rows, note: Optio
                 .subtitle(note.unwrap_or_else(|| "Checking the server…".into()))
                 .subtitle_lines(3)
                 .build();
+            let change = gtk::Button::with_label("Change password…");
+            change.set_valign(gtk::Align::Center);
+            row.add_suffix(&change);
             let stop = gtk::Button::with_label("Stop sharing");
             stop.set_valign(gtk::Align::Center);
             row.add_suffix(&stop);
@@ -173,6 +176,9 @@ fn fill(shared: &Shared, group: &adw::PreferencesGroup, rows: &Rows, note: Optio
                     }
                 },
             );
+            let (s, g, r) = (shared.clone(), group.clone(), rows.clone());
+            let cfg2 = cfg.clone();
+            change.connect_clicked(move |_| change_password(&s, &g, &r, cfg2.clone()));
             let (s, g, r) = (shared.clone(), group.clone(), rows.clone());
             stop.connect_clicked(move |_| confirm_stop(&s, &g, &r, cfg.clone()));
         }
@@ -372,6 +378,75 @@ fn confirm_start(
                     Err(e) => format!("Couldn't start sharing: {e:#}"),
                 };
                 fill(&s, &g, &r, Some(note));
+                s.notify(Change::Catalog);
+            },
+        );
+    });
+    dialog.present(Some(&shared.window));
+}
+
+/// Asks for the shared catalog's new password (after the setup script was
+/// run again on the server, say), tries it, and keeps it only if it
+/// connects: here, and on the NAS for the other machines (#81).
+fn change_password(shared: &Shared, group: &adw::PreferencesGroup, rows: &Rows, cfg: Config) {
+    let dialog = adw::AlertDialog::new(
+        Some("Change the password?"),
+        Some(&format!(
+            "The password for {}, as the server's setup script printed it. It's kept only if it connects, and then saved on the NAS for the other machines too.",
+            cfg.describe()
+        )),
+    );
+    let list = gtk::ListBox::new();
+    list.add_css_class("boxed-list");
+    list.set_selection_mode(gtk::SelectionMode::None);
+    let entry = adw::PasswordEntryRow::builder().title("Password").build();
+    list.append(&entry);
+    dialog.set_extra_child(Some(&list));
+    dialog.add_responses(&[("cancel", "Cancel"), ("change", "Change")]);
+    dialog.set_response_appearance("change", adw::ResponseAppearance::Suggested);
+    dialog.set_response_enabled("change", false);
+    dialog.set_default_response(Some("change"));
+    dialog.set_close_response("cancel");
+    {
+        let d = dialog.clone();
+        entry.connect_changed(move |e| d.set_response_enabled("change", !e.text().is_empty()));
+    }
+    {
+        let d = dialog.clone();
+        entry.connect_entry_activated(move |e| {
+            if !e.text().is_empty() {
+                d.emit_by_name::<()>("response", &[&"change"]);
+                d.close();
+            }
+        });
+    }
+    let (s, g, r) = (shared.clone(), group.clone(), rows.clone());
+    dialog.connect_response(None, move |_, response| {
+        if response != "change" {
+            return;
+        }
+        let new = Config {
+            password: entry.text().to_string(),
+            ..cfg.clone()
+        };
+        fill_busy(&g, &r, "Trying the new password…");
+        let (s, g, r) = (s.clone(), g.clone(), r.clone());
+        in_background(
+            move || -> Result<Config> {
+                shared::try_connect(&new)?;
+                new.save_to(&shared::config_path())?;
+                shared::retry_now();
+                save_on_nas_quietly(&new);
+                Ok(new)
+            },
+            move |result| {
+                let note = match result {
+                    Ok(_) => None,
+                    Err(e) => Some(format!(
+                        "Kept the old password: the new one didn't connect. ({e:#})"
+                    )),
+                };
+                fill(&s, &g, &r, note);
                 s.notify(Change::Catalog);
             },
         );
