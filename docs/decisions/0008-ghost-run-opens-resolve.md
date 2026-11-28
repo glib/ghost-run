@@ -54,7 +54,14 @@ catalog is on (0007).
   Resolve, not videos yet": each timeline with files, newest first, with how
   much of its footage is here (here, on the NAS, to relink, missing). A
   timeline becomes a video with Make it a video (no Resolve needed). Liam
-  chose this over listing only linked ones.
+  chose this over listing only linked ones. Changed 2026-11-28 (a flat list
+  of 118 timelines read as haphazard): the sidebar switches between Videos
+  (videos only) and Projects (Resolve's projects newest first; a project
+  with several timelines opens to them, a timeline that's a video showing
+  the video; a project's page lists its timelines to open or make a video
+  of). Projects are how a series is kept and where working timelines sit
+  beside the export one; Resolve's database can't say which timeline is
+  exported, so the export one is the one made a video.
 - **Usage keeps itself up to date.** Each time Resolve's projects are read, a
   linked video's usage is what its timeline uses now; Read back stays for
   when the database can't be read.

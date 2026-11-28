@@ -20,6 +20,14 @@
 //! can't open in the Library, the NAS ones are copied here
 //! (`hydrate::copy_here`), the bridge's `relink` points Resolve at them, and
 //! the open timeline is linked as a video, so its clips count as used.
+//!
+//! The sidebar switches between Videos (the catalog's videos only) and
+//! Projects (Resolve's projects, newest first, read from its database by
+//! `resolve_projects`): a project with one timeline is one row, one with
+//! more opens to its timelines (a timeline that's a video shows the video),
+//! and picking a project shows all its timelines, each to open or make a
+//! video of. A series is a project with several videos; a project's working
+//! timelines are the ones that aren't videos.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -96,8 +104,13 @@ struct State {
     reading: bool,
     /// They changed while being read: read them again after.
     read_again: bool,
-    /// The Resolve timeline picked that isn't a video: (project, timeline).
+    /// The Resolve timeline picked that isn't a video: (project, timeline);
+    /// an empty timeline is the whole project.
     picked: Option<(String, String)>,
+    /// The sidebar lists Resolve's projects instead of the videos.
+    projects_view: bool,
+    /// Projects opened to their timelines in the sidebar.
+    expanded: HashSet<String>,
     /// What the search box says, in lower case.
     search: String,
 }
@@ -115,6 +128,8 @@ struct Page {
     link: gtk::Button,
     bring: gtk::Button,
     note: gtk::Label,
+    /// The sidebar's Projects switch.
+    show_projects: gtk::ToggleButton,
     replies: mpsc::Sender<Reply>,
     /// Set while the list is refilled, so its selection isn't taken as a click.
     filling: Rc<std::cell::Cell<bool>>,
@@ -162,9 +177,22 @@ pub fn page(shared: &Shared) -> gtk::Widget {
     body.set_vexpand(true);
     let side = gtk::Box::new(gtk::Orientation::Vertical, 8);
     side.set_size_request(300, -1);
-    side.append(&label("Videos", "heading"));
+    let switch = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    switch.add_css_class("linked");
+    switch.set_halign(gtk::Align::Center);
+    let show_videos = gtk::ToggleButton::with_label("Videos");
+    show_videos.set_tooltip_text(Some("Your videos"));
+    show_videos.set_active(true);
+    let show_projects = gtk::ToggleButton::with_label("Projects");
+    show_projects.set_tooltip_text(Some(
+        "Resolve's projects and their timelines, read from Resolve's database",
+    ));
+    show_projects.set_group(Some(&show_videos));
+    switch.append(&show_videos);
+    switch.append(&show_projects);
+    side.append(&switch);
     let search = gtk::SearchEntry::new();
-    search.set_placeholder_text(Some("Find a video or Resolve project"));
+    search.set_placeholder_text(Some("Find a video, project or timeline"));
     crate::keys::focus(&search, "<Control>f");
     side.append(&search);
     let list = gtk::ListBox::new();
@@ -191,7 +219,7 @@ pub fn page(shared: &Shared) -> gtk::Widget {
     empty.set_icon_name(Some("video-x-generic-symbolic"));
     empty.set_title("No videos yet");
     empty.set_description(Some(
-        "Tick clips in the Library and choose Organise → Add to video…, or start one here with New video…. Resolve's projects are listed here too once the shared catalog is connected: pick a timeline and choose Make it a video. For a project whose footage has moved to the NAS, open it in Resolve and press Bring back footage….",
+        "Tick clips in the Library and choose Organise → Add to video…, or start one here with New video…. Resolve's projects are under Projects once the shared catalog is connected: pick a timeline and choose Make it a video. For a project whose footage has moved to the NAS, open it in Resolve and press Bring back footage….",
     ));
     stack.add_named(&empty, Some("empty"));
     let detail = gtk::Box::new(gtk::Orientation::Vertical, 18);
@@ -232,6 +260,7 @@ pub fn page(shared: &Shared) -> gtk::Widget {
         link: link.clone(),
         bring: bring.clone(),
         note,
+        show_projects: show_projects.clone(),
         replies,
         filling: Rc::default(),
     };
@@ -248,6 +277,11 @@ pub fn page(shared: &Shared) -> gtk::Widget {
     bring.connect_clicked(move |_| bring_back_dialog(&p));
 
     let p = page.clone();
+    show_projects.connect_toggled(move |b| {
+        p.state.borrow_mut().projects_view = b.is_active();
+        fill_list(&p);
+    });
+    let p = page.clone();
     list.connect_row_selected(move |_, row| {
         if p.filling.get() {
             return;
@@ -255,7 +289,9 @@ pub fn page(shared: &Shared) -> gtk::Widget {
         let Some(name) = row.map(|r| r.widget_name().to_string()) else {
             return;
         };
-        if let Some(rest) = name.strip_prefix("r\t") {
+        if let Some(project) = name.strip_prefix("p\t") {
+            p.state.borrow_mut().picked = Some((project.to_owned(), String::new()));
+        } else if let Some(rest) = name.strip_prefix("r\t") {
             let (project, timeline) = rest.split_once('\t').unwrap_or((rest, ""));
             p.state.borrow_mut().picked = Some((project.to_owned(), timeline.to_owned()));
         } else if let Ok(id) = name.parse() {
@@ -404,6 +440,39 @@ fn fill_list(p: &Page) {
     while let Some(row) = p.list.first_child() {
         p.list.remove(&row);
     }
+    if s.projects_view {
+        fill_projects(p, &s);
+        p.note.set_text(&s.resolve_note);
+        p.note.set_visible(!s.resolve_note.is_empty());
+    } else {
+        fill_videos(p, &s);
+        p.note.set_visible(false);
+    }
+    p.filling.set(false);
+}
+
+/// One sidebar row: a title and a dim line under it.
+fn list_row(name: &str, title: &str, sub: &str, tooltip: &str) -> (gtk::ListBoxRow, gtk::Box) {
+    let line = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    let t = label(title, "");
+    t.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    line.append(&t);
+    let s = label(sub, "dim-label");
+    s.add_css_class("caption");
+    s.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    line.append(&s);
+    line.set_hexpand(true);
+    let outer = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    outer.append(&line);
+    let row = gtk::ListBoxRow::new();
+    row.set_child(Some(&outer));
+    row.set_widget_name(name);
+    row.set_tooltip_text(Some(tooltip));
+    (row, outer)
+}
+
+/// The videos, for the Videos side of the sidebar.
+fn fill_videos(p: &Page, s: &State) {
     for v in &s.videos {
         if !matches(
             &s.search,
@@ -430,7 +499,7 @@ fn fill_list(p: &Page) {
                 if let Some(kind) = s.kinds.get(&v.kind) {
                     text = format!("{kind} · {text}");
                 }
-                if let Some(row) = row_of(&s, v.id).filter(|_| v.status != Status::Published) {
+                if let Some(row) = row_of(s, v.id).filter(|_| v.status != Status::Published) {
                     text = format!("{text} · {}", row.footage.text());
                 }
                 text
@@ -448,53 +517,170 @@ fn fill_list(p: &Page) {
             p.list.select_row(Some(&row));
         }
     }
-    let unlinked: Vec<&crate::resolve_projects::Row> = s
-        .resolve
+}
+
+/// A Resolve project's timelines that use footage, newest first.
+fn project_rows<'a>(s: &'a State, project: &str) -> Vec<&'a crate::resolve_projects::Row> {
+    s.resolve
         .iter()
         .flat_map(|r| &r.rows)
-        .filter(|r| r.video.is_none() && matches(&s.search, &[&r.project, &r.timeline]))
-        .collect();
-    if !unlinked.is_empty() {
-        let heading = gtk::ListBoxRow::new();
-        heading.set_selectable(false);
-        heading.set_activatable(false);
-        let text = label("In Resolve, not videos yet", "heading");
-        text.set_margin_top(12);
-        heading.set_child(Some(&text));
-        p.list.append(&heading);
+        .filter(|r| r.project == project)
+        .collect()
+}
+
+/// What a timeline row says: its video's title and status if it's a video,
+/// else when it was saved and its footage.
+fn timeline_text(s: &State, r: &crate::resolve_projects::Row) -> (String, String) {
+    match r.video.and_then(|id| s.videos.iter().find(|v| v.id == id)) {
+        Some(v) => (v.title.clone(), format!("Video · {}", v.status.label())),
+        None => (
+            r.timeline.clone(),
+            [crate::resolve_projects::when(r.modified), r.footage.text()]
+                .into_iter()
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · "),
+        ),
     }
-    for r in unlinked {
-        let line = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        let title = label(&r.timeline, "");
-        title.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        line.append(&title);
-        let sub = label(
-            &[
-                r.project.clone(),
-                crate::resolve_projects::when(r.modified),
-                r.footage.text(),
-            ]
-            .into_iter()
-            .filter(|t| !t.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · "),
-            "dim-label",
-        );
-        sub.add_css_class("caption");
-        sub.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        line.append(&sub);
-        let row = gtk::ListBoxRow::new();
-        row.set_child(Some(&line));
-        row.set_widget_name(&format!("r\t{}\t{}", r.project, r.timeline));
-        row.set_tooltip_text(Some(&format!("{} in {}", r.timeline, r.project)));
-        p.list.append(&row);
-        if s.picked.as_ref() == Some(&(r.project.clone(), r.timeline.clone())) {
-            p.list.select_row(Some(&row));
+}
+
+/// A timeline's sidebar row name: its video's id, else `r\t<project>\t<timeline>`.
+fn timeline_name(r: &crate::resolve_projects::Row) -> String {
+    match r.video {
+        Some(id) => id.to_string(),
+        None => format!("r\t{}\t{}", r.project, r.timeline),
+    }
+}
+
+/// Whether the sidebar row for `r` is the one shown.
+fn is_shown(s: &State, r: &crate::resolve_projects::Row) -> bool {
+    match (&s.picked, r.video) {
+        (Some((project, timeline)), _) => *project == r.project && *timeline == r.timeline,
+        (None, Some(id)) => s.selected == Some(id),
+        (None, None) => false,
+    }
+}
+
+/// A project's open/close button, or (invisible) the room it takes.
+fn toggle_space() -> gtk::Button {
+    let b = gtk::Button::from_icon_name("pan-end-symbolic");
+    b.add_css_class("flat");
+    b.set_valign(gtk::Align::Center);
+    b.set_opacity(0.0);
+    b.set_can_target(false);
+    b.set_can_focus(false);
+    b
+}
+
+/// Resolve's projects, for the Projects side of the sidebar: newest first,
+/// a project with one timeline as one row, one with more opening to them.
+fn fill_projects(p: &Page, s: &State) {
+    let mut order: Vec<&str> = Vec::new();
+    for r in s.resolve.iter().flat_map(|r| &r.rows) {
+        if !order.contains(&r.project.as_str()) {
+            order.push(&r.project);
         }
     }
-    p.note.set_text(&s.resolve_note);
-    p.note.set_visible(!s.resolve_note.is_empty());
-    p.filling.set(false);
+    for project in order {
+        let rows = project_rows(s, project);
+        let texts: Vec<(String, String)> = rows.iter().map(|r| timeline_text(s, r)).collect();
+        let project_hit = matches(&s.search, &[project]);
+        let hits: Vec<usize> = (0..rows.len())
+            .filter(|&i| matches(&s.search, &[&rows[i].timeline, &texts[i].0]))
+            .collect();
+        if !project_hit && hits.is_empty() {
+            continue;
+        }
+        if let [r] = rows.as_slice() {
+            let (title, what) = &texts[0];
+            let sub = if r.video.is_some() {
+                format!("{what}: {title}")
+            } else if r.timeline == project {
+                what.clone()
+            } else {
+                format!("{} · {what}", r.timeline)
+            };
+            let (row, outer) = list_row(
+                &timeline_name(r),
+                project,
+                &sub,
+                &format!("{} in {project}", r.timeline),
+            );
+            // Lined up with the projects that open.
+            outer.prepend(&toggle_space());
+            p.list.append(&row);
+            if is_shown(s, r) {
+                p.list.select_row(Some(&row));
+            }
+            continue;
+        }
+        let videos = rows.iter().filter(|r| r.video.is_some()).count();
+        let modified = rows.iter().filter_map(|r| r.modified).max();
+        let mut sub = vec![
+            crate::resolve_projects::when(modified),
+            format!("{} timelines", rows.len()),
+        ];
+        match videos {
+            0 => {}
+            1 => sub.push("1 video".into()),
+            n => sub.push(format!("{n} videos")),
+        }
+        sub.retain(|t| !t.is_empty());
+        let (row, outer) = list_row(&format!("p\t{project}"), project, &sub.join(" · "), project);
+        let searching = !s.search.is_empty() && !project_hit;
+        let open = searching || s.expanded.contains(project);
+        let toggle = toggle_space();
+        toggle.set_icon_name(if open {
+            "pan-down-symbolic"
+        } else {
+            "pan-end-symbolic"
+        });
+        toggle.set_opacity(1.0);
+        toggle.set_can_target(true);
+        toggle.set_can_focus(true);
+        toggle.set_tooltip_text(Some(if open {
+            "Hide its timelines"
+        } else {
+            "Show its timelines"
+        }));
+        outer.prepend(&toggle);
+        let (pp, name) = (p.clone(), project.to_owned());
+        toggle.connect_clicked(move |_| {
+            {
+                let mut st = pp.state.borrow_mut();
+                if !st.expanded.remove(&name) {
+                    st.expanded.insert(name.clone());
+                }
+            }
+            let pp = pp.clone();
+            gtk::glib::idle_add_local_once(move || fill_list(&pp));
+        });
+        p.list.append(&row);
+        if s.picked.as_ref() == Some(&(project.to_owned(), String::new())) {
+            p.list.select_row(Some(&row));
+        }
+        if !open {
+            continue;
+        }
+        for (i, r) in rows.iter().enumerate() {
+            if searching && !hits.contains(&i) {
+                continue;
+            }
+            let (title, what) = &texts[i];
+            let (row, outer) = list_row(
+                &timeline_name(r),
+                title,
+                what,
+                &format!("{} in {project}", r.timeline),
+            );
+            outer.prepend(&toggle_space());
+            outer.set_margin_start(24);
+            p.list.append(&row);
+            if is_shown(s, r) {
+                p.list.select_row(Some(&row));
+            }
+        }
+    }
 }
 
 /// Saves `edit` applied to the selected video (not its items), then reloads.
@@ -536,6 +722,12 @@ fn show(p: &Page) {
     }
     let s = p.state.borrow();
     if let Some((project, timeline)) = s.picked.clone() {
+        if timeline.is_empty() && !project_rows(&s, &project).is_empty() {
+            drop(s);
+            p.stack.set_visible_child_name("detail");
+            show_project(p, &project);
+            return;
+        }
         let row = s
             .resolve
             .iter()
@@ -896,18 +1088,19 @@ fn handle(p: &Page, reply: Reply) {
         s.reading = false;
         let again = std::mem::take(&mut s.read_again);
         let mut updated = 0;
+        let mut projects = false;
         match read {
             Ok(Some(loaded)) => {
                 updated = loaded.updated;
                 s.resolve_note.clear();
-                // With no videos yet, show the newest timeline rather than
-                // an empty page.
+                // With no videos yet, show Resolve's projects and the newest
+                // rather than an empty page.
                 if s.selected.is_none() && s.picked.is_none() {
                     s.picked = loaded
                         .rows
-                        .iter()
-                        .find(|r| r.video.is_none())
-                        .map(|r| (r.project.clone(), r.timeline.clone()));
+                        .first()
+                        .map(|r| (r.project.clone(), String::new()));
+                    projects = s.picked.is_some();
                 }
                 s.resolve = Some(loaded);
             }
@@ -916,6 +1109,9 @@ fn handle(p: &Page, reply: Reply) {
             Err(e) => s.resolve_note = e,
         }
         drop(s);
+        if projects {
+            p.show_projects.set_active(true);
+        }
         if updated > 0 {
             // Usage read from the timelines: the Library's views too.
             p.shared.videos_changed();
@@ -2007,28 +2203,138 @@ fn show_timeline(p: &Page, row: &crate::resolve_projects::Row) {
     p.bar.append(&actions);
     let (pp, project, timeline) = (p.clone(), row.project.clone(), row.timeline.clone());
     open.connect_clicked(move |_| hydrate_and_open(&pp, project.clone(), Some(timeline.clone())));
-    let found: Vec<OnTimeline> = s
-        .resolve
-        .iter()
-        .flat_map(|r| &r.projects)
-        .filter(|pr| pr.name == row.project)
-        .flat_map(|pr| &pr.timelines)
-        .find(|t| t.name == row.timeline)
-        .map(|t| t.on_timeline())
-        .unwrap_or_default();
     drop(s);
     let (pp, project, timeline) = (p.clone(), row.project.clone(), row.timeline.clone());
-    make.connect_clicked(move |_| match link_found(&project, &timeline, &found) {
+    make.connect_clicked(move |_| make_video(&pp, &project, &timeline));
+}
+
+/// What a Resolve timeline uses, as read from Resolve's database.
+fn found_of(s: &State, project: &str, timeline: &str) -> Vec<OnTimeline> {
+    s.resolve
+        .iter()
+        .flat_map(|r| &r.projects)
+        .filter(|pr| pr.name == project)
+        .flat_map(|pr| &pr.timelines)
+        .find(|t| t.name == timeline)
+        .map(|t| t.on_timeline())
+        .unwrap_or_default()
+}
+
+/// Make it a video: links the timeline as a video and shows it.
+fn make_video(p: &Page, project: &str, timeline: &str) {
+    let found = found_of(&p.state.borrow(), project, timeline);
+    match link_found(project, timeline, &found) {
         Ok((id, text)) => {
-            pp.status.set_text(&text);
-            let mut s = pp.state.borrow_mut();
+            p.status.set_text(&text);
+            let mut s = p.state.borrow_mut();
             s.selected = Some(id);
             s.picked = None;
             drop(s);
-            pp.shared.videos_changed();
+            p.shared.videos_changed();
         }
-        Err(e) => pp.status.set_text(&format!("Not made: {e:#}")),
-    });
+        Err(e) => p.status.set_text(&format!("Not made: {e:#}")),
+    }
+}
+
+/// Shows a timeline picked from a project's page: its video if it is one.
+fn pick_timeline(p: &Page, r: &crate::resolve_projects::Row) {
+    {
+        let mut s = p.state.borrow_mut();
+        s.expanded.insert(r.project.clone());
+        match r.video {
+            Some(id) => {
+                s.selected = Some(id);
+                s.picked = None;
+            }
+            None => s.picked = Some((r.project.clone(), r.timeline.clone())),
+        }
+    }
+    fill_list(p);
+    show(p);
+}
+
+/// A Resolve project's page: every timeline that uses footage, newest
+/// first, each to open (its video, if it's one) or make a video of, and
+/// Open in Resolve at the newest.
+fn show_project(p: &Page, project: &str) {
+    let s = p.state.borrow();
+    let rows: Vec<crate::resolve_projects::Row> =
+        project_rows(&s, project).into_iter().cloned().collect();
+    let videos = rows.iter().filter(|r| r.video.is_some()).count();
+    let about = adw::PreferencesGroup::new();
+    about.set_title(&glib_escape(project));
+    about.set_description(Some(&glib_escape(&format!(
+        "A Resolve project, last saved {}: {} timelines with footage, {}. Make a video of each timeline you export; the others stay here as working timelines.",
+        crate::resolve_projects::when(rows.iter().filter_map(|r| r.modified).max()),
+        rows.len(),
+        match videos {
+            0 => "none a video yet".to_owned(),
+            1 => "1 a video".to_owned(),
+            n => format!("{n} videos"),
+        }
+    ))));
+    for r in &rows {
+        let line = adw::ActionRow::new();
+        line.set_title(&glib_escape(&r.timeline));
+        let f = &r.footage;
+        let mut sub = [
+            crate::resolve_projects::when(r.modified),
+            format!(
+                "{} {}",
+                f.files,
+                if f.files == 1 { "file" } else { "files" }
+            ),
+            f.text(),
+        ]
+        .into_iter()
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+        if let Some(v) = r.video.and_then(|id| s.videos.iter().find(|v| v.id == id)) {
+            sub = format!("Video: {} ({}) · {sub}", v.title, v.status.label());
+        }
+        line.set_subtitle(&glib_escape(&sub));
+        line.set_activatable(true);
+        if r.video.is_none() {
+            let make = gtk::Button::with_label("Make it a video");
+            make.set_valign(gtk::Align::Center);
+            make.set_sensitive(!s.busy);
+            line.add_suffix(&make);
+            let (pp, project, timeline) = (p.clone(), r.project.clone(), r.timeline.clone());
+            make.connect_clicked(move |_| make_video(&pp, &project, &timeline));
+        }
+        line.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+        let (pp, row) = (p.clone(), r.clone());
+        line.connect_activated(move |_| {
+            let (pp, row) = (pp.clone(), row.clone());
+            gtk::glib::idle_add_local_once(move || pick_timeline(&pp, &row));
+        });
+        about.add(&line);
+    }
+    p.detail.append(&about);
+
+    if let Some(newest) = rows.first() {
+        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        actions.set_halign(gtk::Align::End);
+        let f = &newest.footage;
+        let open = gtk::Button::with_label(if f.on_nas + f.elsewhere > 0 {
+            "Copy footage and open in Resolve"
+        } else {
+            "Open in Resolve"
+        });
+        open.add_css_class("suggested-action");
+        open.set_sensitive(!s.busy);
+        open.set_tooltip_text(Some(&format!(
+            "Open it at its newest timeline, {}, copying what that uses from the NAS first (you'll see how much), starting Resolve if need be",
+            newest.timeline
+        )));
+        actions.append(&open);
+        p.bar.append(&actions);
+        let (pp, project, timeline) = (p.clone(), newest.project.clone(), newest.timeline.clone());
+        open.connect_clicked(move |_| {
+            hydrate_and_open(&pp, project.clone(), Some(timeline.clone()))
+        });
+    }
 }
 
 fn glib_escape(text: &str) -> String {
