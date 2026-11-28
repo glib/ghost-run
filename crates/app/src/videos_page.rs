@@ -109,6 +109,8 @@ struct Page {
     list: gtk::ListBox,
     stack: gtk::Stack,
     detail: gtk::Box,
+    /// The detail's buttons, under its scrolled part.
+    bar: gtk::Box,
     status: gtk::Label,
     link: gtk::Button,
     bring: gtk::Button,
@@ -122,21 +124,37 @@ pub fn page(shared: &Shared) -> gtk::Widget {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let header = adw::HeaderBar::new();
     header.set_title_widget(Some(&adw::WindowTitle::new("Videos", "")));
-    let new = gtk::Button::with_label("New video…");
+    let new = gtk::Button::from_icon_name("list-add-symbolic");
     new.set_tooltip_text(Some(
-        "Start a video; add its clips from the Library (Organise → Add to video…)",
+        "New video: start one, then add its clips from the Library (Organise → Add to video…)",
     ));
-    header.pack_end(&new);
+    // The two that work on what's open in Resolve, in a menu.
     let link = gtk::Button::with_label("Link open timeline");
     link.set_tooltip_text(Some(
         "Make a video of the timeline open in Resolve, with the clips it uses",
     ));
-    header.pack_end(&link);
     let bring = gtk::Button::with_label("Bring back footage…");
     bring.set_tooltip_text(Some(
         "For a project whose files have moved to the NAS: copy the clips it uses here and point Resolve at them",
     ));
-    header.pack_start(&bring);
+    let more = gtk::MenuButton::new();
+    more.set_icon_name("view-more-symbolic");
+    more.set_tooltip_text(Some("The project open in Resolve"));
+    let popover = gtk::Popover::new();
+    let items = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    for b in [&link, &bring] {
+        b.add_css_class("flat");
+        b.child()
+            .and_downcast::<gtk::Label>()
+            .inspect(|l| l.set_xalign(0.0));
+        let pop = popover.clone();
+        b.connect_clicked(move |_| pop.popdown());
+        items.append(b);
+    }
+    popover.set_child(Some(&items));
+    more.set_popover(Some(&popover));
+    header.pack_end(&more);
+    header.pack_end(&new);
     root.append(&header);
 
     let body = gtk::Box::new(gtk::Orientation::Horizontal, 18);
@@ -147,6 +165,7 @@ pub fn page(shared: &Shared) -> gtk::Widget {
     side.append(&label("Videos", "heading"));
     let search = gtk::SearchEntry::new();
     search.set_placeholder_text(Some("Find a video or Resolve project"));
+    crate::keys::focus(&search, "<Control>f");
     side.append(&search);
     let list = gtk::ListBox::new();
     list.add_css_class("navigation-sidebar");
@@ -176,14 +195,20 @@ pub fn page(shared: &Shared) -> gtk::Widget {
     ));
     stack.add_named(&empty, Some("empty"));
     let detail = gtk::Box::new(gtk::Orientation::Vertical, 18);
-    stack.add_named(
+    // The picked video's or timeline's buttons, kept in view under its
+    // details however far they scroll.
+    let bar = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    bar.set_margin_top(8);
+    let detail_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    detail_page.append(
         &gtk::ScrolledWindow::builder()
             .child(&detail)
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vexpand(true)
             .build(),
-        Some("detail"),
     );
+    detail_page.append(&bar);
+    stack.add_named(&detail_page, Some("detail"));
     body.append(&stack);
     root.append(&body);
 
@@ -202,6 +227,7 @@ pub fn page(shared: &Shared) -> gtk::Widget {
         list: list.clone(),
         stack,
         detail,
+        bar,
         status,
         link: link.clone(),
         bring: bring.clone(),
@@ -505,6 +531,9 @@ fn show(p: &Page) {
     while let Some(w) = p.detail.first_child() {
         p.detail.remove(&w);
     }
+    while let Some(w) = p.bar.first_child() {
+        p.bar.remove(&w);
+    }
     let s = p.state.borrow();
     if let Some((project, timeline)) = s.picked.clone() {
         let row = s
@@ -789,7 +818,7 @@ fn show(p: &Page) {
         build.remove_css_class("suggested-action");
         actions.append(open);
     }
-    p.detail.append(&actions);
+    p.bar.append(&actions);
     drop(s);
     if let Some(open) = open {
         let (pp, project, timeline) = (p.clone(), video.project.clone(), video.timeline.clone());
@@ -1944,7 +1973,7 @@ fn show_timeline(p: &Page, row: &crate::resolve_projects::Row) {
         "Copy what it uses from the NAS (you'll see how much first), then open it in Resolve, starting Resolve if need be",
     ));
     actions.prepend(&open);
-    p.detail.append(&actions);
+    p.bar.append(&actions);
     let (pp, project, timeline) = (p.clone(), row.project.clone(), row.timeline.clone());
     open.connect_clicked(move |_| hydrate_and_open(&pp, project.clone(), Some(timeline.clone())));
     let found: Vec<OnTimeline> = s
