@@ -1580,8 +1580,7 @@ fn table(p: &Page) -> gtk::ColumnView {
                         let Some(li) = weak.upgrade() else {
                             return false;
                         };
-                        let Some(object) = li.item().and_downcast::<glib::BoxedAnyObject>()
-                        else {
+                        let Some(object) = li.item().and_downcast::<glib::BoxedAnyObject>() else {
                             return false;
                         };
                         let clip = object.borrow::<Clip>();
