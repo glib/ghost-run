@@ -493,21 +493,29 @@ const SCHEMA_LOCK: i64 = 0x6768_6f73_7472;
 
 /// Makes the tables if they aren't there; refuses a newer schema.
 fn ensure_schema(client: &mut postgres::Client) -> Result<()> {
-    client.batch_execute(
-        "CREATE TABLE IF NOT EXISTS ghost_run_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
-    )?;
-    let found = schema_of(client)?;
-    if let Some(v) = found {
-        ensure!(
-            v <= SCHEMA,
-            "the shared catalog is from a newer Ghost Run (schema {v}): update Ghost Run here"
-        );
+    // Already there: the usual case, with no lock taken.
+    if let Some(v) = schema_of_if_any(client)? {
+        check_not_newer(v)?;
         if v == SCHEMA {
             return Ok(());
         }
     }
+    // Everything, `ghost_run_meta` included, under one lock: several pages
+    // open the library on their own threads at start, and two sessions'
+    // `CREATE TABLE IF NOT EXISTS` at once trip Postgres's unique index on
+    // type names (#75). The second waits here, then finds it done.
     let mut tx = client.transaction()?;
     tx.execute("SELECT pg_advisory_xact_lock($1)", &[&SCHEMA_LOCK])?;
+    tx.batch_execute(
+        "CREATE TABLE IF NOT EXISTS ghost_run_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    )?;
+    if let Some(v) = schema_of(&mut tx)? {
+        check_not_newer(v)?;
+        if v == SCHEMA {
+            tx.commit()?;
+            return Ok(());
+        }
+    }
     tx.batch_execute(POSTGRES_TABLES)?;
     for (table, _) in TABLES {
         // Row triggers, so an upsert that changes nothing isn't a change.
@@ -526,7 +534,24 @@ fn ensure_schema(client: &mut postgres::Client) -> Result<()> {
     Ok(())
 }
 
-fn schema_of(client: &mut postgres::Client) -> Result<Option<u32>> {
+fn check_not_newer(v: u32) -> Result<()> {
+    ensure!(
+        v <= SCHEMA,
+        "the shared catalog is from a newer Ghost Run (schema {v}): update Ghost Run here"
+    );
+    Ok(())
+}
+
+/// The schema, or None when `ghost_run_meta` isn't there yet.
+fn schema_of_if_any(client: &mut postgres::Client) -> Result<Option<u32>> {
+    let row = client.query_one("SELECT to_regclass('ghost_run_meta') IS NOT NULL", &[])?;
+    if !row.get::<_, bool>(0) {
+        return Ok(None);
+    }
+    schema_of(client)
+}
+
+fn schema_of(client: &mut impl postgres::GenericClient) -> Result<Option<u32>> {
     let row = client.query_opt("SELECT value FROM ghost_run_meta WHERE key = 'schema'", &[])?;
     row.map(|r| {
         let v: String = r.get(0);
@@ -872,6 +897,14 @@ pub fn reachable(cfg: &Config) -> Result<()> {
     Ok(())
 }
 
+/// Connects with `cfg` afresh, never from the pool (whose connections
+/// signed in with whatever password they had), so a new password is
+/// really tried. For Settings' Change password….
+pub fn try_connect(cfg: &Config) -> Result<()> {
+    drop(connect(cfg)?);
+    Ok(())
+}
+
 /// Forgets a failure to connect, so the next open tries again at once.
 pub fn retry_now() {
     *DOWN.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -983,6 +1016,32 @@ mod tests {
                 .collect();
             assert_eq!(found, *columns, "{table} in Postgres");
         }
+    }
+
+    /// Several sessions opening an empty database at once all get its
+    /// schema, none of them an error (#75).
+    #[test]
+    fn first_opens_at_once_dont_race() {
+        let Some(cfg) = testing::database("race") else {
+            return;
+        };
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|s| {
+            let handles: Vec<_> = (0..8)
+                .map(|_| {
+                    s.spawn(|| {
+                        let mut client = cfg.pg_config().connect(postgres::NoTls).unwrap();
+                        start.wait();
+                        ensure_schema(&mut client)
+                    })
+                })
+                .collect();
+            for h in handles {
+                h.join().unwrap().unwrap();
+            }
+        });
+        let mut client = connect(&cfg).unwrap();
+        assert_eq!(schema_of(&mut client).unwrap(), Some(SCHEMA));
     }
 
     #[test]

@@ -82,7 +82,9 @@ it connects, Ghost Run keeps the connection in `.ghost-run/shared-catalog.json`
 on the NAS, and Settings on every other machine with the NAS mounted is
 filled in from it (and offers the NAS's password if the one it has stops
 working). Running the script again without `--resolve` makes a new password:
-type it into one machine, and the others pick it up from the NAS.
+type it into one machine (**Change password…** on the Shared row), and the
+others pick it up from the NAS. The script refuses options it doesn't know and
+a network that isn't an address range, before it changes anything.
 
 ## Install (Linux)
 
