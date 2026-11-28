@@ -202,10 +202,6 @@ fn build(app: &adw::Application, demo: bool) {
         since: None,
         activities: Default::default(),
     }));
-    set_text_size(
-        &gtk::gdk::Display::default().unwrap(),
-        state.borrow().settings.text_scale,
-    );
     let (tx, commands) = mpsc::channel();
     let (replies, rx) = mpsc::channel();
     let (events, erx) = mpsc::sync_channel(64);
@@ -222,8 +218,6 @@ fn build(app: &adw::Application, demo: bool) {
     let header = adw::HeaderBar::new();
     header.set_title_widget(Some(&adw::WindowTitle::new("Import", "")));
     let history = action_button("History");
-    let settings_button = action_button("Settings");
-    header.pack_end(&settings_button);
     header.pack_end(&history);
     root.append(&header);
     let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
@@ -523,10 +517,6 @@ fn build(app: &adw::Application, demo: bool) {
         });
     }
     window.set_content(Some(&crate::shell::shell(&window, root.upcast())));
-    {
-        let v = view.clone();
-        settings_button.connect_clicked(move |_| settings_dialog(&v));
-    }
     {
         let v = view.clone();
         history.connect_clicked(move |_| {
@@ -963,11 +953,6 @@ fn refresh(v: &View) {
     } else if let Some(batch) = &s.batch {
         v.summary.set_text(&batch.summary());
     }
-    if s.settings.high_contrast {
-        v.window.add_css_class("high-contrast");
-    } else {
-        v.window.remove_css_class("high-contrast");
-    }
 }
 fn visible_candidate(s: &State, c: &Candidate) -> bool {
     (s.file_type.is_empty() || ingest::catalog::file_type(c) == s.file_type)
@@ -1266,29 +1251,6 @@ fn details_dialog(v: &View, row: Row) {
     });
     dialog.present();
 }
-thread_local! {
-    static TEXT_SIZE: (gtk::CssProvider, std::cell::Cell<bool>) =
-        (gtk::CssProvider::new(), std::cell::Cell::new(false));
-}
-/// The Import settings' text size, over the desktop's own font size: nothing
-/// at 100%, so the desktop's font setting decides. One provider, reloaded,
-/// so going back to 100% undoes a bigger size.
-fn set_text_size(display: &gtk::gdk::Display, scale: f64) {
-    TEXT_SIZE.with(|(provider, added)| {
-        provider.load_from_string(&if (scale - 1.0).abs() < 0.01 {
-            String::new()
-        } else {
-            format!("window {{ font-size: {:.0}%; }}", scale * 100.0)
-        });
-        if !added.replace(true) {
-            gtk::style_context_add_provider_for_display(
-                display,
-                provider,
-                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
-            );
-        }
-    });
-}
 fn action_button(title: &str) -> gtk::Button {
     let button = gtk::Button::with_label(title);
     button.add_css_class("ingest-action");
@@ -1334,135 +1296,6 @@ fn settings_feedback(v: &View, message: &str) {
     if let Some(label) = v.settings_feedback.borrow().upgrade() {
         label.set_text(message);
     }
-}
-fn save_appearance(v: &View) {
-    let s = v.state.borrow();
-    set_text_size(
-        &gtk::prelude::WidgetExt::display(&v.window),
-        s.settings.text_scale,
-    );
-    let result = if s.demo { Ok(()) } else { s.settings.save() };
-    drop(s);
-    match result {
-        Ok(()) => settings_feedback(v, "Appearance updated."),
-        Err(e) => settings_feedback(v, &format!("Could not save preferences: {e:#}")),
-    }
-    refresh(v);
-}
-fn settings_dialog(v: &View) {
-    if let Some(window) = v.settings_window.borrow().upgrade() {
-        window.present();
-        return;
-    }
-    let window = adw::PreferencesWindow::builder()
-        .transient_for(&v.window)
-        .modal(true)
-        .title("Settings")
-        .default_width(680)
-        .default_height(760)
-        .search_enabled(false)
-        .build();
-    *v.settings_window.borrow_mut() = window.downgrade();
-    let page = adw::PreferencesPage::new();
-    page.set_title("Ingest settings");
-    let locations = adw::PreferencesGroup::new();
-    locations.set_title("Locations");
-    locations.set_description(Some("Remembered for repeat ingests. Folder choices save automatically and apply to the next ingest."));
-    let mut rows = Vec::new();
-    for (title, which) in [
-        ("Source folder", 0),
-        ("Original archive", 1),
-        ("Editing destination", 2),
-    ] {
-        let row = adw::ActionRow::new();
-        row.set_title(title);
-        row.set_use_markup(false);
-        row.set_subtitle_lines(2);
-        row.set_subtitle_selectable(true);
-        let choose = action_button("Choose folder…");
-        choose.set_valign(gtk::Align::Center);
-        choose.update_property(&[gtk::accessible::Property::Label(&format!(
-            "Choose {title} folder"
-        ))]);
-        row.add_suffix(&choose);
-        row.set_activatable_widget(Some(&choose));
-        let v = v.clone();
-        choose.connect_clicked(move |_| choose_folder(&v, which));
-        rows.push(row.downgrade());
-        locations.add(&row);
-    }
-    *v.settings_rows.borrow_mut() = rows;
-    page.add(&locations);
-    let feedback_group = adw::PreferencesGroup::new();
-    let feedback = label(
-        if v.state.borrow().busy {
-            "Settings can be changed after the current worker stops."
-        } else {
-            "Preferences save automatically. Ingest starts only from the main screen."
-        },
-        "muted",
-    );
-    feedback.set_wrap(true);
-    feedback.set_selectable(true);
-    *v.settings_feedback.borrow_mut() = feedback.downgrade();
-    feedback_group.add(&feedback);
-    page.add(&feedback_group);
-    let storage_help = adw::PreferencesGroup::new();
-    storage_help.set_description(Some("Originals need an OS-mounted CIFS share. Mount and authenticate the NAS through Linux first. Editing copies can use local storage or CIFS."));
-    page.add(&storage_help);
-    let conversion = adw::PreferencesGroup::new();
-    conversion.set_title("Editing copies");
-    for (title, subtitle) in [
-        (
-            "Processing",
-            "Local copies and archiving overlap. Convert batches run up to two FFmpeg jobs at once; editing files publish after verification.",
-        ),
-        ("Video", "Keep the original codec without re-encoding"),
-        (
-            "Audio",
-            "24-bit PCM at the original sample rate and channel layout",
-        ),
-        (
-            "Verification",
-            "Original checksum readback; editing stream checks, full decode, and checksum",
-        ),
-    ] {
-        let row = adw::ActionRow::new();
-        row.set_title(title);
-        row.set_subtitle(subtitle);
-        row.set_subtitle_lines(0);
-        conversion.add(&row);
-    }
-    page.add(&conversion);
-    let appearance = adw::PreferencesGroup::new();
-    *v.settings_appearance.borrow_mut() = appearance.downgrade();
-    appearance.set_title("Appearance");
-    let contrast = adw::SwitchRow::new();
-    contrast.set_title("High contrast");
-    contrast.set_active(v.state.borrow().settings.high_contrast);
-    let v2 = v.clone();
-    contrast.connect_active_notify(move |row| {
-        v2.state.borrow_mut().settings.high_contrast = row.is_active();
-        save_appearance(&v2);
-    });
-    appearance.add(&contrast);
-    let scale_row = adw::ActionRow::new();
-    scale_row.set_title("Text size");
-    let scale = gtk::DropDown::from_strings(&["100%", "150%", "200%"]);
-    scale.set_valign(gtk::Align::Center);
-    scale.update_property(&[gtk::accessible::Property::Label("Text size")]);
-    scale.set_selected(((v.state.borrow().settings.text_scale - 1.) * 2.) as u32);
-    let v2 = v.clone();
-    scale.connect_selected_notify(move |scale| {
-        v2.state.borrow_mut().settings.text_scale = 1. + f64::from(scale.selected()) * 0.5;
-        save_appearance(&v2);
-    });
-    scale_row.add_suffix(&scale);
-    appearance.add(&scale_row);
-    page.add(&appearance);
-    window.add(&page);
-    refresh(v);
-    window.present();
 }
 fn history_dialog(v: &View, batches: Vec<Batch>) {
     let dialog = adw::MessageDialog::new(

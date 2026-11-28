@@ -95,15 +95,6 @@ pub fn open(shared: &Shared) {
     files.add(&file_row(
         shared,
         &mut subscriptions,
-        "Overlay folder",
-        "Where rendered overlays go. Not set: an Overlays folder beside each clip.",
-        |s| s.overlay_folder.clone(),
-        |s, v| s.overlay_folder = v,
-        ("Folder", &[]),
-    ));
-    files.add(&file_row(
-        shared,
-        &mut subscriptions,
         "Video kinds folder",
         "Your own kinds (*.toml, like the examples in Ghost Run's kinds folder), replacing the built-in ones with the same id. Not set: the six built-in kinds.",
         |s| s.kinds_folder.clone(),
@@ -119,6 +110,17 @@ pub fn open(shared: &Shared) {
         |s, v| s.brand_kit = v,
         ("Brand kit", &["brand.toml", "*.toml"]),
     ));
+    let overlays = overlays_group(shared);
+    overlays.add(&file_row(
+        shared,
+        &mut subscriptions,
+        "Overlay folder",
+        "Where rendered overlays go. Not set: an Overlays folder beside each clip.",
+        |s| s.overlay_folder.clone(),
+        |s, v| s.overlay_folder = v,
+        ("Folder", &[]),
+    ));
+    page.add(&overlays);
     let import = adw::PreferencesGroup::new();
     import.set_title("Import");
     import.set_description(Some(
@@ -437,7 +439,7 @@ fn appearance_group(shared: &Shared) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::new();
     group.set_title("Appearance");
     group.set_description(Some(
-        "Text uses the desktop's font and size (System Settings → Text &amp; Fonts in KDE).",
+        "Text uses the desktop's font (System Settings → Text &amp; Fonts in KDE), at its size or bigger.",
     ));
     let row = adw::ComboRow::new();
     row.set_title("Colours");
@@ -451,19 +453,97 @@ fn appearance_group(shared: &Shared) -> adw::PreferencesGroup {
         Appearance::Light => 1,
         Appearance::System => 2,
     });
-    let shared = shared.clone();
+    let s2 = shared.clone();
     row.connect_selected_notify(move |row| {
         let choice = match row.selected() {
             1 => Appearance::Light,
             2 => Appearance::System,
             _ => Appearance::Dark,
         };
-        if shared.settings().appearance != choice {
-            shared.remember(|s| s.appearance = choice);
+        if s2.settings().appearance != choice {
+            s2.remember(|s| s.appearance = choice);
             crate::appearance::apply(choice);
         }
     });
     group.add(&row);
+
+    let (scale, contrast) = crate::appearance::text(&shared.settings());
+    let size = adw::ComboRow::new();
+    size.set_title("Text size");
+    size.set_subtitle("Over the desktop's own size");
+    const SIZES: [f64; 4] = [1.0, 1.25, 1.5, 2.0];
+    size.set_model(Some(&gtk::StringList::new(&[
+        "100%", "125%", "150%", "200%",
+    ])));
+    size.set_selected(
+        SIZES
+            .iter()
+            .position(|s| (s - scale).abs() < 0.01)
+            .unwrap_or(0) as u32,
+    );
+    let shared2 = shared.clone();
+    size.connect_selected_notify(move |row| {
+        let scale = SIZES[(row.selected() as usize).min(SIZES.len() - 1)];
+        shared2.remember(|s| s.text_scale = Some(scale));
+        crate::appearance::apply_text(&shared2);
+    });
+    group.add(&size);
+    let high = adw::SwitchRow::new();
+    high.set_title("High contrast");
+    high.set_subtitle("Full-strength text instead of dimmed, and button borders");
+    high.set_active(contrast);
+    let shared2 = shared.clone();
+    high.connect_active_notify(move |row| {
+        shared2.remember(|s| s.high_contrast = Some(row.is_active()));
+        crate::appearance::apply_text(&shared2);
+    });
+    group.add(&high);
+    group
+}
+
+/// What rendered overlays show (from the Jobs drawer, before).
+fn overlays_group(shared: &Shared) -> adw::PreferencesGroup {
+    use library::settings::Comparison;
+    let group = adw::PreferencesGroup::new();
+    group.set_title("Overlays");
+    let compare = adw::ComboRow::new();
+    compare.set_title("Compare with");
+    compare.set_tooltip_text(Some(
+        "Best lap: the fastest run before this one. Optimal: the fastest of each sector before it, added up.",
+    ));
+    compare.set_model(Some(&gtk::StringList::new(&[
+        "Best lap so far",
+        "Optimal lap so far",
+    ])));
+    compare.set_selected(match shared.settings().comparison {
+        Comparison::BestLap => 0,
+        Comparison::Optimal => 1,
+    });
+    let shared2 = shared.clone();
+    compare.connect_selected_notify(move |row| {
+        let mode = if row.selected() == 1 {
+            Comparison::Optimal
+        } else {
+            Comparison::BestLap
+        };
+        if shared2.settings().comparison != mode {
+            let _ = shared2.update(|s| s.comparison = mode);
+        }
+    });
+    group.add(&compare);
+    let ghost = adw::SwitchRow::new();
+    ghost.set_title("Ghost");
+    ghost.set_subtitle(
+        "A live line under the timer: how far ahead or behind the comparison the run is, all the way down",
+    );
+    ghost.set_active(shared.settings().ghost);
+    let shared2 = shared.clone();
+    ghost.connect_active_notify(move |row| {
+        if shared2.settings().ghost != row.is_active() {
+            let _ = shared2.update(|s| s.ghost = row.is_active());
+        }
+    });
+    group.add(&ghost);
     group
 }
 

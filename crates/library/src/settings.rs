@@ -46,6 +46,11 @@ pub struct AppSettings {
     pub appearance: Appearance,
     /// The main window's size when it was last closed.
     pub window: Option<WindowSize>,
+    /// Text size over the desktop's (1.0 to 2.0); `None`: the Import
+    /// settings' old one, where it used to be set.
+    pub text_scale: Option<f64>,
+    /// Plainer, stronger text and borders; `None`: the Import settings' old one.
+    pub high_contrast: Option<bool>,
 }
 
 /// Dark or light colours.
@@ -194,6 +199,8 @@ mod tests {
                 height: 900,
                 maximized: true,
             }),
+            text_scale: Some(1.5),
+            high_contrast: Some(true),
         };
         settings.save_to(&path).unwrap();
         assert_eq!(AppSettings::load_from(&path).unwrap(), settings);

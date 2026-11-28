@@ -11,7 +11,11 @@ use adw::prelude::*;
 pub fn shell(window: &adw::ApplicationWindow, import: gtk::Widget) -> adw::NavigationSplitView {
     let shared = crate::shared::Shared::new(window);
     crate::appearance::remember_size(&shared);
+    crate::appearance::apply_text(&shared);
     crate::catalog_ui::keep_copy();
+    // The Library's views (all clips, collections, courses…) go in this
+    // sidebar under the pages, shown while the Library is.
+    let (library_page, library_views) = crate::library_page::page(&shared);
     let pages: [(&str, &str, &str, gtk::Widget); 4] = [
         (
             "import",
@@ -19,12 +23,7 @@ pub fn shell(window: &adw::ApplicationWindow, import: gtk::Widget) -> adw::Navig
             "folder-download-symbolic",
             crate::import_page::page(&shared, import),
         ),
-        (
-            "library",
-            "Library",
-            "folder-videos-symbolic",
-            crate::library_page::page(&shared),
-        ),
+        ("library", "Library", "folder-videos-symbolic", library_page),
         (
             "videos",
             "Videos",
@@ -115,8 +114,14 @@ pub fn shell(window: &adw::ApplicationWindow, import: gtk::Widget) -> adw::Navig
     let d = drawer.clone();
     jobs_list.connect_row_activated(move |_, _| d.set_show_sidebar(!d.shows_sidebar()));
     let side = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    list.set_vexpand(true);
     side.append(&list);
+    let views = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    views.set_vexpand(true);
+    let views_line = gtk::Separator::new(gtk::Orientation::Horizontal);
+    views.append(&views_line);
+    library_views.set_vexpand(true);
+    views.append(&library_views);
+    side.append(&views);
     side.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     side.append(&jobs_list);
     sidebar.set_content(Some(&side));
@@ -125,14 +130,17 @@ pub fn shell(window: &adw::ApplicationWindow, import: gtk::Widget) -> adw::Navig
     split.set_sidebar(Some(&adw::NavigationPage::new(&sidebar, "Ghost Run")));
     let content = adw::NavigationPage::new(&drawer, "Library");
     split.set_content(Some(&content));
-    split.set_min_sidebar_width(170.0);
-    split.set_max_sidebar_width(220.0);
+    split.set_min_sidebar_width(200.0);
+    split.set_max_sidebar_width(260.0);
 
     let (stack2, content2, split2) = (stack.clone(), content.clone(), split.clone());
+    let (library_views, views_line) = (library_views.clone(), views_line.clone());
     list.connect_row_selected(move |_, row| {
         let Some(row) = row else { return };
         let name = row.widget_name();
         stack2.set_visible_child_name(&name);
+        library_views.set_visible(name == "library");
+        views_line.set_visible(name == "library");
         if let Some(page) = stack2.child_by_name(&name) {
             content2.set_title(&stack2.page(&page).title().unwrap_or_default());
         }
