@@ -154,6 +154,13 @@ impl Shared {
         saved
     }
 
+    /// Changes and saves the settings without telling the pages: for what
+    /// only the window cares about (its size). A failed save is ignored.
+    pub fn remember(&self, change: impl FnOnce(&mut AppSettings)) {
+        change(&mut self.settings.borrow_mut());
+        let _ = self.settings.borrow().save();
+    }
+
     /// Calls `listener` after every change; returns an id for [`Self::unsubscribe`].
     pub fn subscribe(&self, listener: impl Fn(Change) + 'static) -> usize {
         let mut listeners = self.listeners.borrow_mut();
