@@ -64,7 +64,39 @@ pub fn config_path() -> PathBuf {
     crate::settings::data_dir().join("shared-catalog.json")
 }
 
+/// `<footage root>/.ghost-run/shared-catalog.json`: the connection as the
+/// last machine that reached the server saved it, so another machine with
+/// the NAS mounted can use it instead of having the password typed in. It
+/// sits on the share with the password in it, by choice: the catalog only
+/// holds video bookkeeping, and the share is the household's own.
+pub fn nas_config_path(nas: &Path) -> PathBuf {
+    nas.join(".ghost-run").join("shared-catalog.json")
+}
+
+/// The connection saved on the NAS, if there is one (and it can be read).
+pub fn on_nas(nas: &Path) -> Option<Config> {
+    Config::load_from(&nas_config_path(nas)).ok().flatten()
+}
+
+/// Saves `cfg` on the NAS unless it's there already. Only into a mounted
+/// share: a footage root that is missing or empty (an unmounted mount
+/// point) is left alone. Returns whether it wrote.
+pub fn save_on_nas(cfg: &Config, nas: &Path) -> Result<bool> {
+    let mounted = std::fs::read_dir(nas).is_ok_and(|mut d| d.next().is_some());
+    if !mounted || on_nas(nas).as_ref() == Some(cfg) {
+        return Ok(false);
+    }
+    cfg.save_to(&nas_config_path(nas))?;
+    Ok(true)
+}
+
 impl Config {
+    /// What differs from `other` besides the password: nothing means the
+    /// same catalog, perhaps with a new password.
+    pub fn same_catalog(&self, other: &Config) -> bool {
+        self.key() == other.key()
+    }
+
     /// The saved config, if this machine shares its catalog.
     pub fn load() -> Result<Option<Self>> {
         Self::load_from(&config_path())
@@ -951,6 +983,41 @@ mod tests {
                 .collect();
             assert_eq!(found, *columns, "{table} in Postgres");
         }
+    }
+
+    #[test]
+    fn the_connection_is_kept_on_a_mounted_nas_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let nas = dir.path().join("nas");
+        let cfg = Config {
+            host: "resolve-db".into(),
+            password: "pw".into(),
+            ..Config::default()
+        };
+        // Not mounted: missing, then an empty mount point.
+        assert!(!save_on_nas(&cfg, &nas).unwrap());
+        std::fs::create_dir(&nas).unwrap();
+        assert!(!save_on_nas(&cfg, &nas).unwrap());
+        assert_eq!(on_nas(&nas), None);
+        std::fs::create_dir(nas.join("2026")).unwrap();
+        assert!(save_on_nas(&cfg, &nas).unwrap());
+        assert_eq!(on_nas(&nas), Some(cfg.clone()));
+        // Unchanged: not written again.
+        assert!(!save_on_nas(&cfg, &nas).unwrap());
+        let new_password = Config {
+            password: "new".into(),
+            ..cfg.clone()
+        };
+        assert!(new_password.same_catalog(&cfg));
+        assert!(save_on_nas(&new_password, &nas).unwrap());
+        assert_eq!(on_nas(&nas), Some(new_password));
+        let elsewhere = Config {
+            host: "other".into(),
+            ..cfg.clone()
+        };
+        assert!(!elsewhere.same_catalog(&cfg));
+        std::fs::write(nas_config_path(&nas), "not json").unwrap();
+        assert_eq!(on_nas(&nas), None);
     }
 
     #[test]

@@ -44,7 +44,15 @@ and is backed up with the rest of the host.
   Stop sharing makes the machine's copy its own catalog again.
 - **Credentials:** server, database, user and password in
   `<data dir>/shared-catalog.json` (0600), never in settings.toml, as with
-  Strava's tokens. No TLS: the server is on the LAN.
+  Strava's tokens. No TLS: the server is on the LAN. Once a machine has
+  reached the server, it also keeps them in
+  `<footage root>/.ghost-run/shared-catalog.json` on the NAS (only while it's
+  mounted, rewritten when they change), and Settings on a machine that
+  isn't sharing yet is filled in from there; a sharing machine that can't
+  connect offers the NAS's password when it differs from its own. The
+  password on the share is accepted (2026-11-28): the catalog is video
+  bookkeeping, setup only happens at home with the NAS, and it saves
+  carrying a generated password between machines.
 - **Backups:** Ghost Run doesn't back up the shared catalog: the container is
   backed up. Each machine's backups (run database, and its own catalog while
   it isn't shared) are named `<kind>-<machine>-<date>`, 30 kept per machine.

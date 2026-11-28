@@ -160,3 +160,5 @@ echo "  Password: $password"
 echo
 echo "Connect on the machine whose catalog you want to keep first (it fills the"
 echo "shared catalog); then on the others."
+echo "Type it in on one machine only: once it connects it saves this on the NAS"
+echo "(.ghost-run/shared-catalog.json), and the others are filled in from there."
