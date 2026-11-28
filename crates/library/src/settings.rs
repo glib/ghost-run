@@ -42,6 +42,30 @@ pub struct AppSettings {
     pub previews_in_background: Option<bool>,
     /// What to do when a newer release is out (`crate::update`).
     pub updates: UpdatePolicy,
+    /// Dark (the default), light, or whatever the desktop is set to.
+    pub appearance: Appearance,
+    /// The main window's size when it was last closed.
+    pub window: Option<WindowSize>,
+}
+
+/// Dark or light colours.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Appearance {
+    #[default]
+    Dark,
+    Light,
+    /// Follow the desktop's light/dark setting.
+    System,
+}
+
+/// The main window's size, restored on the next start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowSize {
+    pub width: i32,
+    pub height: i32,
+    #[serde(default)]
+    pub maximized: bool,
 }
 
 /// What the app does about new releases.
@@ -164,6 +188,12 @@ mod tests {
             brand_kit: Some("/home/x/brand/brand.toml".into()),
             updates: UpdatePolicy::Automatic,
             previews_in_background: Some(false),
+            appearance: Appearance::System,
+            window: Some(WindowSize {
+                width: 1400,
+                height: 900,
+                maximized: true,
+            }),
         };
         settings.save_to(&path).unwrap();
         assert_eq!(AppSettings::load_from(&path).unwrap(), settings);
@@ -172,6 +202,10 @@ mod tests {
         assert_eq!(
             AppSettings::load_from(&path).unwrap().footage_folders,
             vec![PathBuf::from("/x")]
+        );
+        assert_eq!(
+            AppSettings::load_from(&path).unwrap().appearance,
+            Appearance::Dark
         );
     }
 }
