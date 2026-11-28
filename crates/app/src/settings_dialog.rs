@@ -17,6 +17,8 @@ pub fn open(shared: &Shared) {
     let page = adw::PreferencesPage::new();
     dialog.add(&page);
 
+    page.add(&appearance_group(shared));
+
     let folders = adw::PreferencesGroup::new();
     folders.set_title("Footage folders");
     folders.set_description(Some(
@@ -426,4 +428,40 @@ fn import_row(
         });
     });
     row
+}
+
+/// Dark, light or the desktop's choice. Text size and font are the desktop's.
+fn appearance_group(shared: &Shared) -> adw::PreferencesGroup {
+    use library::settings::Appearance;
+    let group = adw::PreferencesGroup::new();
+    group.set_title("Appearance");
+    group.set_description(Some(
+        "Text uses the desktop's font and size (System Settings → Text &amp; Fonts in KDE).",
+    ));
+    let row = adw::ComboRow::new();
+    row.set_title("Colours");
+    row.set_model(Some(&gtk::StringList::new(&[
+        "Dark",
+        "Light",
+        "Follow the desktop",
+    ])));
+    row.set_selected(match shared.settings().appearance {
+        Appearance::Dark => 0,
+        Appearance::Light => 1,
+        Appearance::System => 2,
+    });
+    let shared = shared.clone();
+    row.connect_selected_notify(move |row| {
+        let choice = match row.selected() {
+            1 => Appearance::Light,
+            2 => Appearance::System,
+            _ => Appearance::Dark,
+        };
+        if shared.settings().appearance != choice {
+            shared.remember(|s| s.appearance = choice);
+            crate::appearance::apply(choice);
+        }
+    });
+    group.add(&row);
+    group
 }

@@ -10,6 +10,7 @@ use adw::prelude::*;
 /// bar), opened over the new Import page.
 pub fn shell(window: &adw::ApplicationWindow, import: gtk::Widget) -> adw::NavigationSplitView {
     let shared = crate::shared::Shared::new(window);
+    crate::appearance::remember_size(&shared);
     crate::catalog_ui::keep_copy();
     let pages: [(&str, &str, &str, gtk::Widget); 4] = [
         (
