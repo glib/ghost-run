@@ -58,8 +58,9 @@ pub fn page(shared: &Shared) -> gtk::Widget {
     let header = adw::HeaderBar::new();
     header.set_title_widget(Some(&adw::WindowTitle::new("Tracks", "")));
     let reload = gtk::Button::from_icon_name("view-refresh-symbolic");
-    reload.set_tooltip_text(Some("Reload the run database"));
+    reload.set_tooltip_text(Some("Reload the run database (F5)"));
     header.pack_end(&reload);
+    crate::keys::press(&reload, "F5");
     root.append(&header);
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
