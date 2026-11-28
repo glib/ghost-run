@@ -19,6 +19,10 @@ pub struct Roots {
     pub local: Option<PathBuf>,
     /// Where the catalog's previews are ([`crate::preview::dir`]).
     pub catalog: PathBuf,
+    /// Where other machines sharing the catalog keep their local copies,
+    /// when that isn't `local` (#77): a Resolve project last opened on one
+    /// of them names its copies there. Only for finding a copy's original.
+    pub other_locals: Vec<PathBuf>,
 }
 
 impl Roots {
@@ -33,7 +37,24 @@ impl Roots {
             nas: import.archive.as_ref().map(|a| a.path.clone()),
             local: import.editing.as_ref().map(|e| e.path.clone()),
             catalog: crate::preview::dir(),
+            other_locals: Vec::new(),
         }
+    }
+
+    /// These roots, plus the other machines' local roots `library` has
+    /// recorded ([`crate::store::Library::other_local_roots`]). Quiet: a
+    /// catalog that can't say leaves them out.
+    pub fn with_others(mut self, library: &crate::store::Library) -> Self {
+        let others = library.other_local_roots().unwrap_or_else(|e| {
+            eprintln!("Other machines' local roots weren't read: {e:#}");
+            Vec::new()
+        });
+        for (_, root) in others {
+            if Some(&root) != self.local.as_ref() && !self.other_locals.contains(&root) {
+                self.other_locals.push(root);
+            }
+        }
+        self
     }
 
     /// Whether `path` is an original on the NAS.
@@ -50,9 +71,17 @@ impl Roots {
     }
 
     /// The NAS original a local editing copy was made from (whether or not
-    /// it's there): `None` for any other file.
+    /// it's there), this machine's or another's ([`Roots::other_locals`]):
+    /// `None` for any other file.
     pub fn original_of(&self, copy: &Path) -> Option<PathBuf> {
-        let relative = copy.strip_prefix(self.local.as_ref()?).ok()?;
+        self.local
+            .iter()
+            .chain(&self.other_locals)
+            .find_map(|root| self.original_under(root, copy))
+    }
+
+    fn original_under(&self, local: &Path, copy: &Path) -> Option<PathBuf> {
+        let relative = copy.strip_prefix(local).ok()?;
         let name = relative.file_name()?.to_str()?;
         let original = name.strip_suffix(".mov")?;
         if !original.contains('.') {
@@ -84,7 +113,26 @@ mod tests {
             nas_online: true,
             local: Some("/home/me/Editing".into()),
             catalog: "/c".into(),
+            other_locals: Vec::new(),
         }
+    }
+
+    /// A copy another machine made, under its own local root, maps to the
+    /// same original; new copies still go under this machine's.
+    #[test]
+    fn another_machines_copies_map_to_their_originals() {
+        let r = Roots {
+            other_locals: vec!["/var/home/me/Editing".into()],
+            ..roots()
+        };
+        let original = Path::new("/nas/Footage/2026/2026-11-24/DJI_1.MP4");
+        let theirs = Path::new("/var/home/me/Editing/2026/2026-11-24/DJI_1.MP4.mov");
+        assert_eq!(r.original_of(theirs).as_deref(), Some(original));
+        assert_eq!(roots().original_of(theirs), None);
+        assert_eq!(
+            r.local_copy(original).as_deref(),
+            Some(Path::new("/home/me/Editing/2026/2026-11-24/DJI_1.MP4.mov"))
+        );
     }
 
     #[test]

@@ -77,7 +77,8 @@ pub fn rows(database: Option<&str>, roots: &Roots) -> Result<Option<Loaded>> {
     let clips = library.clips()?;
     let videos = library.videos()?;
     let usage = library.usage()?;
-    let m = Matcher::new(&clips, roots);
+    let roots = roots.clone().with_others(&library);
+    let m = Matcher::new(&clips, &roots);
     let exists = |p: &Path| p.is_file();
     let mut out = Loaded::default();
     for p in &projects {
@@ -172,10 +173,17 @@ pub fn guard(clips: Vec<library::Clip>, roots: &Roots) -> (Vec<library::Clip>, S
         .filter(|v| v.status == Status::Published)
         .filter_map(|v| Some((v.project?, v.timeline?)))
         .collect();
-    let all = Library::open_default()
-        .and_then(|l| l.clips())
+    let library = Library::open_default();
+    let all = library
+        .as_ref()
+        .ok()
+        .and_then(|l| l.clips().ok())
         .unwrap_or_default();
-    let m = Matcher::new(&all, roots);
+    let roots = match &library {
+        Ok(l) => roots.clone().with_others(l),
+        Err(_) => roots.clone(),
+    };
+    let m = Matcher::new(&all, &roots);
     let since = now_secs() - EDITING_DAYS * 86_400;
     let used = resolve_db::in_use(&projects, &m, since, &published);
     keep_used(clips, &used)

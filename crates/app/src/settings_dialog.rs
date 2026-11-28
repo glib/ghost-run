@@ -137,6 +137,7 @@ pub fn open(shared: &Shared) {
         "A local folder: copies Resolve edits smoothly, kept in the same folders as the originals.",
         false,
     ));
+    import.add(&roots_warning());
     let limit = adw::SpinRow::with_range(5.0, 5000.0, 5.0);
     limit.set_title("Suggest removing local copies past (GB)");
     limit.set_subtitle(
@@ -426,4 +427,81 @@ fn import_row(
         });
     });
     row
+}
+
+/// Other machines' local roots, by machine name.
+type MachineRoots = Vec<(String, std::path::PathBuf)>;
+
+/// A warning, shown only when other machines sharing the catalog keep their
+/// local copies somewhere else than this one (#77): Resolve projects they
+/// share name one machine's paths, so each open on the other relinks them.
+fn roots_warning() -> adw::ActionRow {
+    let row = adw::ActionRow::builder()
+        .title("Other machines keep their copies elsewhere")
+        .subtitle_lines(6)
+        .visible(false)
+        .build();
+    row.add_css_class("warning");
+    row.add_prefix(&gtk::Image::from_icon_name("dialog-warning-symbolic"));
+    let w = row.clone();
+    crate::catalog_ui::in_background(
+        || -> Option<(Option<std::path::PathBuf>, MachineRoots)> {
+            let local = ingest::settings::Settings::load()
+                .ok()?
+                .editing
+                .map(|e| e.path);
+            let others = library::Library::open_default()
+                .ok()?
+                .other_local_roots()
+                .ok()?;
+            Some((local, others))
+        },
+        move |found| {
+            let Some((local, others)) = found else { return };
+            if let Some(text) = roots_warning_text(local.as_deref(), &others) {
+                w.set_subtitle(&text);
+                w.set_visible(true);
+            }
+        },
+    );
+    row
+}
+
+/// The warning's text, if any machine's local root differs from `local`.
+fn roots_warning_text(
+    local: Option<&std::path::Path>,
+    others: &[(String, std::path::PathBuf)],
+) -> Option<String> {
+    let local = local?;
+    let differ: Vec<String> = others
+        .iter()
+        .filter(|(_, root)| root != local)
+        .map(|(machine, root)| format!("{machine}: {}", root.display()))
+        .collect();
+    if differ.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "This machine: {}. {}. Ghost Run still finds each other's copies, but a Resolve project opened on one and then the other is relinked to that machine's copies each time. Use the same folder path on every machine (a symlink at the same path works).",
+        local.display(),
+        differ.join("; ")
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn warns_only_when_a_machine_keeps_copies_elsewhere() {
+        let here = Path::new("/var/home/me/Editing");
+        let same = vec![("laptop".to_owned(), PathBuf::from("/var/home/me/Editing"))];
+        assert_eq!(roots_warning_text(Some(here), &same), None);
+        assert_eq!(roots_warning_text(Some(here), &[]), None);
+        let other = vec![("laptop".to_owned(), PathBuf::from("/home/me/Editing"))];
+        let text = roots_warning_text(Some(here), &other).unwrap();
+        assert!(text.contains("laptop: /home/me/Editing"), "{text}");
+        assert_eq!(roots_warning_text(None, &other), None);
+    }
 }

@@ -79,7 +79,9 @@ catalog is on (0007).
   Fusion overlay, the Windows scripts and the parity check. `rtimer` stays.
 - **Machines with different footage roots** (the laptop's Resolve uses the
   same project server) still work, as each open relinks to this machine's
-  paths. Doing better is #77.
+  paths. Since #77 each machine records its local root in the catalog, so
+  another machine's copies still map to their NAS originals, and Settings
+  warns when the roots differ (one path for all, a symlink if need be).
 
 ## Consequences
 
