@@ -255,15 +255,13 @@ fn library_view(shared: &Shared) -> gtk::Widget {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let header = adw::HeaderBar::new();
     header.set_title_widget(Some(&adw::WindowTitle::new("Library", "")));
-    let folders = button("Folders…");
-    folders.set_tooltip_text(Some("Footage folders, run database and Resolve template"));
-    let open_file = button("Open file…");
-    open_file.set_tooltip_text(Some("Time a clip that isn't in your footage folders"));
-    let rescan = button("Rescan");
-    rescan.set_tooltip_text(Some("Look for new, changed and removed clips"));
-    header.pack_end(&folders);
+    let open_file = gtk::Button::from_icon_name("document-open-symbolic");
+    open_file.set_tooltip_text(Some("Time a clip that isn't in your footage folders…"));
+    let rescan = gtk::Button::from_icon_name("view-refresh-symbolic");
+    rescan.set_tooltip_text(Some("Rescan: look for new, changed and removed clips (F5)"));
     header.pack_end(&open_file);
     header.pack_end(&rescan);
+    crate::keys::press(&rescan, "F5");
     root.append(&header);
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
@@ -605,8 +603,6 @@ fn library_view(shared: &Shared) -> gtk::Widget {
         p.state.borrow_mut().only_missing = f.selected() == 1;
         refill(&p);
     });
-    let p = page.clone();
-    folders.connect_clicked(move |_| crate::settings_dialog::open(&p.shared));
     let p = page.clone();
     add_first.connect_clicked(move |_| crate::settings_dialog::add_folder(&p.shared));
     let p = page.clone();

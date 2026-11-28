@@ -186,9 +186,9 @@ fn view(shared: &Shared, open_advanced: impl Fn() + 'static) -> gtk::Widget {
         "Inbox",
         "New footage: card to NAS",
     )));
-    let advanced = gtk::Button::with_label("History and recovery");
+    let advanced = gtk::Button::from_icon_name("document-open-recent-symbolic");
     advanced.set_tooltip_text(Some(
-        "Earlier imports, retrying or cleaning up after them, reports, and converting files already on disk",
+        "History and recovery: earlier imports, retrying or cleaning up after them, reports, and converting files already on disk",
     ));
     header.pack_end(&advanced);
     root.append(&header);
