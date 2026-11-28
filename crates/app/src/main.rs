@@ -6,6 +6,7 @@ mod catalog_ui;
 mod courses;
 mod desktop;
 mod import_page;
+mod keys;
 mod library_page;
 mod organise_ui;
 mod output_page;
