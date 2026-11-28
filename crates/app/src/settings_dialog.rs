@@ -67,7 +67,12 @@ pub fn open(shared: &Shared) {
     };
     fill();
     let refill = fill.clone();
-    let mut subscriptions = vec![shared.subscribe(move |_| refill())];
+    // Not for the jobs drawer's progress: it changes nothing shown here.
+    let mut subscriptions = vec![shared.subscribe(move |c| {
+        if c != crate::shared::Change::Tasks {
+            refill()
+        }
+    })];
     let shared2 = shared.clone();
     add.connect_clicked(move |_| add_folder(&shared2));
 
@@ -331,7 +336,11 @@ fn file_row(
         }
     };
     show();
-    subscriptions.push(shared.subscribe(move |_| show()));
+    subscriptions.push(shared.subscribe(move |c| {
+        if c != crate::shared::Change::Tasks {
+            show()
+        }
+    }));
     let choose = gtk::Button::with_label("Choose…");
     choose.set_valign(gtk::Align::Center);
     let clear = gtk::Button::from_icon_name("edit-clear-symbolic");
@@ -402,7 +411,11 @@ fn import_row(
         }
     };
     show();
-    subscriptions.push(shared.subscribe(move |_| show()));
+    subscriptions.push(shared.subscribe(move |c| {
+        if c != crate::shared::Change::Tasks {
+            show()
+        }
+    }));
     let choose = gtk::Button::with_label("Choose…");
     choose.set_valign(gtk::Align::Center);
     row.add_suffix(&choose);

@@ -617,7 +617,8 @@ fn library_view(shared: &Shared) -> gtk::Widget {
             | Change::Render
             | Change::Resolve
             | Change::BuildVideo
-            | Change::ShowVideo => return,
+            | Change::ShowVideo
+            | Change::Tasks => return,
             // After an import, show what needs checking.
             Change::ShowLibrary => {
                 if !p.state.borrow().drafted.is_empty() {
@@ -1217,6 +1218,14 @@ fn start_auto_for(p: &Page, paths: &[PathBuf], quiet: bool) {
     ));
     p.progress.set_visible(true);
     refresh_controls(p);
+    task(
+        p,
+        &format!(
+            "Placing markers in {} {}",
+            jobs.len(),
+            plural(jobs.len(), "clip", "clips")
+        ),
+    );
     let roots = p.state.borrow().roots.clone();
     let _ = p.tx.send(Command::AutoPlace(jobs, references, roots));
 }
@@ -1281,6 +1290,7 @@ fn handle(p: &Page, reply: Reply) {
             refill(p);
         }
         Reply::Status(text, fraction) => {
+            p.shared.task_progress(TASK, &text, fraction);
             p.status.set_text(&text);
             p.progress.set_visible(true);
             match fraction {
@@ -1299,12 +1309,24 @@ fn handle(p: &Page, reply: Reply) {
             p.state.borrow_mut().making.remove(&path);
             refill(p);
         }
-        Reply::Done(text) | Reply::Error(text) => {
+        reply @ (Reply::Done(_) | Reply::Error(_)) => {
+            let (ok, text) = match reply {
+                Reply::Done(t) => (true, t),
+                Reply::Error(t) => (false, t),
+                _ => unreachable!(),
+            };
             let mut s = p.state.borrow_mut();
             s.busy = false;
             s.making.clear();
             s.queued.clear();
             let was_scan = std::mem::take(&mut s.scanning);
+            // A scan that went as usual leaves nothing in the drawer: it
+            // happens by itself, after imports and every hour.
+            if was_scan && ok {
+                p.shared.task_remove(TASK);
+            } else {
+                p.shared.task_finish(TASK, ok, &text);
+            }
             let rescan = s.rescan_wanted;
             let imported = if was_scan && !rescan {
                 std::mem::take(&mut s.pending_auto)
@@ -1355,6 +1377,14 @@ fn start_scan(p: &Page) {
             run_database: p.shared.settings().run_database.clone(),
         });
     let background = p.shared.settings().background_previews();
+    task(
+        p,
+        if background {
+            "Scanning footage, then making previews"
+        } else {
+            "Scanning footage"
+        },
+    );
     let _ =
         p.tx.send(Command::Scan(folders, roots, backup_to, background));
 }
@@ -1416,6 +1446,14 @@ fn confirm_proxies(p: &Page) {
         s.queued = queue.iter().map(|(path, _, _)| path.clone()).collect();
         drop(s);
         refill(&p2);
+        task(
+            &p2,
+            &format!(
+                "Making {} {}",
+                queue.len(),
+                plural(queue.len(), "proxy", "proxies")
+            ),
+        );
         let _ = p2.tx.send(Command::Proxies(queue.clone()));
     });
     dialog.present(Some(&p.window));
@@ -2070,6 +2108,14 @@ fn start_hydrate(p: &Page) {
     p.status.set_text("Copying from the NAS…");
     p.progress.set_visible(true);
     refresh_controls(p);
+    task(
+        p,
+        &format!(
+            "Copying {} {} here",
+            clips.len(),
+            plural(clips.len(), "clip", "clips")
+        ),
+    );
     let _ = p.tx.send(Command::Hydrate(clips, roots));
 }
 
@@ -2622,6 +2668,20 @@ fn rename_selected(p: &Page) {
         }
         _ => {}
     }
+}
+
+/// The Library's key in the jobs drawer's task list.
+const TASK: &str = "library";
+
+/// Lists the work just sent to the worker in the jobs drawer (#52), whose
+/// Stop stops it like the Library's own.
+fn task(p: &Page, title: &str) {
+    let cancel = p.cancel.clone();
+    p.shared.task_start(
+        TASK,
+        title,
+        Some(Rc::new(move || cancel.store(true, Ordering::Relaxed))),
+    );
 }
 
 /// Fills a thumbnail's tooltip with the clip's filmstrip (#62), asking for

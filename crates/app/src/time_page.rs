@@ -418,7 +418,8 @@ pub fn page(shared: &Shared) -> gtk::Widget {
         | Change::ShowVideo
         | Change::Strava
         | Change::Catalog
-        | Change::Update => {}
+        | Change::Update
+        | Change::Tasks => {}
     });
 
     let p = page.clone();
