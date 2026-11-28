@@ -7,12 +7,19 @@
 //! Read only, always: the `ghost_run` role is given `SELECT` on Resolve's
 //! database by `scripts/catalog-db-setup.sh` and nothing more. Resolve owns
 //! that schema and doesn't document it; what's read is the part community
-//! tools have worked out (checked against Resolve 19):
+//! tools have worked out, corrected against the owner's own database:
 //!
-//! `SM_Project` → `Sm2Timeline` (by `SM_Project_id`) → `Sm2Sequence` (by
-//! `Sm2Timeline_id`) → `Sm2TiTrack` (its `Sequence`; `Type` 0 video, 1 audio)
-//! → `Sm2TiItem` (by `Sm2TiTrack_id`: `MediaFilePath`, `In` the first source
-//! frame, `Duration` in frames).
+//! A timeline belongs to its project through the media pool: `Sm2Timeline`
+//! (`Sm2MpMedia_id`, its media pool item) → `Sm2MpMedia` (`Sm2MpFolder_id`,
+//! its bin) → `Sm2MpFolder` (its pool: `Sm2MediaPool_id`, or `MediaPool`,
+//! which every bin has, nested ones too) → `Sm2MediaPool` (`SM_Project_id`)
+//! or `SM_Project.MediaPool`. `Sm2Timeline.SM_Project_id` exists but is empty
+//! there; it's still used when it's set.
+//!
+//! A timeline's files: `Sm2Timeline` → `Sm2Sequence` (by `Sm2Timeline_id`)
+//! → `Sm2TiTrack` (its `Sequence`; `Type` 0 video, 1 audio) → `Sm2TiItem`
+//! (by `Sm2TiTrack_id`: `MediaFilePath`, `In` the first source frame,
+//! `Duration` in frames).
 //!
 //! Everything is cast to text in SQL and parsed here, so a column whose type
 //! changes between Resolve versions doesn't break the read. When the tables
@@ -183,12 +190,29 @@ fn columns(client: &mut postgres::Client, table: &str) -> Result<HashSet<String>
 pub const NEEDED: &[(&str, &[&str])] = &[
     (
         "SM_Project",
-        &["SM_Project_id", "ProjectName", "LastModTimeInSecs"],
+        &[
+            "SM_Project_id",
+            "ProjectName",
+            "LastModTimeInSecs",
+            "MediaPool",
+        ],
     ),
     (
         "Sm2Timeline",
-        &["Sm2Timeline_id", "Name", "SM_Project_id", "ModTimeInSecs"],
+        &[
+            "Sm2Timeline_id",
+            "Name",
+            "SM_Project_id",
+            "ModTimeInSecs",
+            "Sm2MpMedia_id",
+        ],
     ),
+    ("Sm2MpMedia", &["Sm2MpMedia_id", "Sm2MpFolder_id"]),
+    (
+        "Sm2MpFolder",
+        &["Sm2MpFolder_id", "Sm2MediaPool_id", "MediaPool"],
+    ),
+    ("Sm2MediaPool", &["Sm2MediaPool_id", "SM_Project_id"]),
     ("Sm2Sequence", &["Sm2Sequence_id", "Sm2Timeline_id"]),
     ("Sm2TiTrack", &["Sm2TiTrack_id", "Type", "Sequence"]),
     (
@@ -227,12 +251,23 @@ pub fn read(cfg: &Config) -> Result<Vec<Project>> {
         );
     }
     let rows = client.query(
-        r#"SELECT p."SM_Project_id"::text, p."ProjectName"::text, p."LastModTimeInSecs"::text,
+        r#"WITH timeline AS (
+             SELECT t.*, coalesce(t."SM_Project_id", mp."SM_Project_id",
+                         (SELECT pp."SM_Project_id" FROM "SM_Project" pp
+                          WHERE pp."MediaPool" = coalesce(f."Sm2MediaPool_id", f."MediaPool")
+                          LIMIT 1)) AS project
+             FROM "Sm2Timeline" t
+             LEFT JOIN "Sm2MpMedia" m ON m."Sm2MpMedia_id" = t."Sm2MpMedia_id"
+             LEFT JOIN "Sm2MpFolder" f ON f."Sm2MpFolder_id" = m."Sm2MpFolder_id"
+             LEFT JOIN "Sm2MediaPool" mp
+                  ON mp."Sm2MediaPool_id" = coalesce(f."Sm2MediaPool_id", f."MediaPool")
+           )
+           SELECT p."SM_Project_id"::text, p."ProjectName"::text, p."LastModTimeInSecs"::text,
                   t."Sm2Timeline_id"::text, t."Name"::text, t."ModTimeInSecs"::text,
                   tr."Type"::text, i."MediaFilePath"::text, i."In"::text,
                   i."Duration"::text, i."Start"::text
            FROM "SM_Project" p
-           LEFT JOIN "Sm2Timeline" t ON t."SM_Project_id" = p."SM_Project_id"
+           LEFT JOIN timeline t ON t.project = p."SM_Project_id"
            LEFT JOIN "Sm2Sequence" s ON s."Sm2Timeline_id" = t."Sm2Timeline_id"
            LEFT JOIN "Sm2TiTrack" tr ON tr."Sequence" = s."Sm2Sequence_id"
            LEFT JOIN "Sm2TiItem" i ON i."Sm2TiTrack_id" = tr."Sm2TiTrack_id"
@@ -472,8 +507,12 @@ pub fn in_use(
 #[cfg(test)]
 pub(crate) mod testing {
     /// Makes the tables [`super::read`] reads in an empty database, laid out
-    /// as Resolve 19's (only the columns used, and a few others), and fills
-    /// them: `(project, modified, [(timeline, [(video, path, in, duration,
+    /// as the owner's Resolve's (only the columns used, and a few others),
+    /// and fills them the way it does: `Sm2Timeline.SM_Project_id` empty,
+    /// each timeline found through its media pool item's bin, alternately a
+    /// root bin naming its pool by `Sm2MediaPool_id` and a nested one by
+    /// `MediaPool` only, and every other project's pool not naming the
+    /// project (found by `SM_Project.MediaPool`). Then `(project, modified, [(timeline, [(video, path, in, duration,
     /// start)])])`.
     #[allow(clippy::type_complexity)]
     pub fn fill(
@@ -483,10 +522,17 @@ pub(crate) mod testing {
         client
             .batch_execute(
                 r#"CREATE TABLE "SM_Project" ("SM_Project_id" uuid PRIMARY KEY,
-                     "ProjectName" varchar, "LastModTimeInSecs" bigint, "LockId" uuid);
+                     "ProjectName" varchar, "LastModTimeInSecs" bigint, "LockId" uuid,
+                     "MediaPool" uuid);
+                   CREATE TABLE "Sm2MediaPool" ("Sm2MediaPool_id" uuid PRIMARY KEY,
+                     "SM_Project_id" uuid, "RootFolder" uuid);
+                   CREATE TABLE "Sm2MpFolder" ("Sm2MpFolder_id" uuid PRIMARY KEY,
+                     "MediaPool" uuid, "Sm2MediaPool_id" uuid, "Sm2MpFolder_Owner_id" uuid);
+                   CREATE TABLE "Sm2MpMedia" ("Sm2MpMedia_id" uuid PRIMARY KEY,
+                     "Sm2MpFolder_id" uuid);
                    CREATE TABLE "Sm2Timeline" ("Sm2Timeline_id" uuid PRIMARY KEY,
                      "Name" varchar, "SM_Project_id" uuid, "ModTimeInSecs" bigint,
-                     "CreateTimeInSecs" bigint);
+                     "CreateTimeInSecs" bigint, "Sm2MpMedia_id" uuid);
                    CREATE TABLE "Sm2Sequence" ("Sm2Sequence_id" uuid PRIMARY KEY,
                      "Sm2Timeline_id" uuid, "FrameRate" bytea);
                    CREATE TABLE "Sm2TiTrack" ("Sm2TiTrack_id" uuid PRIMARY KEY,
@@ -502,20 +548,41 @@ pub(crate) mod testing {
             n += 1;
             format!("00000000-0000-0000-0000-{n:012}")
         };
-        for (project, modified, timelines) in projects {
-            let pid = id();
+        for (n, (project, modified, timelines)) in projects.iter().enumerate() {
+            let (pid, pool, root, bin) = (id(), id(), id(), id());
             client
                 .execute(
-                    r#"INSERT INTO "SM_Project" VALUES ($1::text::uuid, $2, $3, NULL)"#,
-                    &[&pid, project, modified],
+                    r#"INSERT INTO "SM_Project" VALUES ($1::text::uuid, $2, $3, NULL, $4::text::uuid)"#,
+                    &[&pid, project, modified, &pool],
                 )
                 .unwrap();
-            for (timeline, items) in timelines.iter() {
-                let (tid, sid) = (id(), id());
+            let owner = (n % 2 == 0).then_some(pid.clone());
+            client
+                .execute(
+                    r#"INSERT INTO "Sm2MediaPool" VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid)"#,
+                    &[&pool, &owner, &root],
+                )
+                .unwrap();
+            client
+                .execute(
+                    r#"INSERT INTO "Sm2MpFolder" VALUES ($1::text::uuid, $3::text::uuid, $3::text::uuid, NULL),
+                                                        ($2::text::uuid, $3::text::uuid, NULL, $1::text::uuid)"#,
+                    &[&root, &bin, &pool],
+                )
+                .unwrap();
+            for (k, (timeline, items)) in timelines.iter().enumerate() {
+                let (tid, sid, media) = (id(), id(), id());
+                let folder = if k % 2 == 0 { &root } else { &bin };
                 client
                     .execute(
-                        r#"INSERT INTO "Sm2Timeline" VALUES ($1::text::uuid, $2, $3::text::uuid, $4, 0)"#,
-                        &[&tid, timeline, &pid, modified],
+                        r#"INSERT INTO "Sm2MpMedia" VALUES ($1::text::uuid, $2::text::uuid)"#,
+                        &[&media, folder],
+                    )
+                    .unwrap();
+                client
+                    .execute(
+                        r#"INSERT INTO "Sm2Timeline" VALUES ($1::text::uuid, $2, NULL, $3, 0, $4::text::uuid)"#,
+                        &[&tid, timeline, modified, &media],
                     )
                     .unwrap();
                 client
@@ -647,6 +714,10 @@ mod tests {
                 .any(|t| t.name == "Empty" && t.items.is_empty())
         );
         assert_eq!(projects[1].modified, Some(100));
+        // Each timeline found through its media pool: a root bin and a
+        // nested one, a pool naming its project and one that doesn't.
+        assert_eq!(projects[0].timelines.len(), 2);
+        assert_eq!(projects[1].timelines.len(), 1);
     }
 
     #[test]

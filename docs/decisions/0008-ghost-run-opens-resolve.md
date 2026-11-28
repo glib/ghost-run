@@ -43,7 +43,11 @@ catalog is on (0007).
   also set read only. Nothing in Resolve's schema is ever written. The tables
   read (`SM_Project` → `Sm2Timeline` → `Sm2Sequence` → `Sm2TiTrack` →
   `Sm2TiItem.MediaFilePath`) aren't documented; they're what community tools
-  have worked out for Resolve 19. `library::resolve_db` checks them first and
+  have worked out for Resolve 19. On the owner's database (2026-11-28)
+  `Sm2Timeline.SM_Project_id` was empty on every timeline: a timeline
+  belongs to its project through its media pool item's bin and that bin's
+  media pool (`Sm2MpMedia` → `Sm2MpFolder` → `Sm2MediaPool` /
+  `SM_Project.MediaPool`), which is what's read now. `library::resolve_db` checks them first and
   says what's missing, the setup script prints the same check, and Ghost Run
   then falls back to the bridge (Link open timeline, Bring back footage).
 - **The Videos page lists every Resolve timeline.** Videos first, then "In

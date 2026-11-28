@@ -123,9 +123,14 @@ SELECT '    ' || w.t || '.' || w.c || ': ' ||
                          WHERE table_schema = 'public' AND table_name = w.t AND column_name = w.c)
             THEN 'ok' ELSE 'MISSING' END
 FROM (VALUES ('SM_Project', 'SM_Project_id'), ('SM_Project', 'ProjectName'),
-             ('SM_Project', 'LastModTimeInSecs'), ('Sm2Timeline', 'Sm2Timeline_id'),
+             ('SM_Project', 'LastModTimeInSecs'), ('SM_Project', 'MediaPool'),
+             ('Sm2Timeline', 'Sm2Timeline_id'),
              ('Sm2Timeline', 'Name'), ('Sm2Timeline', 'SM_Project_id'),
-             ('Sm2Timeline', 'ModTimeInSecs'), ('Sm2Sequence', 'Sm2Sequence_id'),
+             ('Sm2Timeline', 'ModTimeInSecs'), ('Sm2Timeline', 'Sm2MpMedia_id'),
+             ('Sm2MpMedia', 'Sm2MpMedia_id'), ('Sm2MpMedia', 'Sm2MpFolder_id'),
+             ('Sm2MpFolder', 'Sm2MpFolder_id'), ('Sm2MpFolder', 'Sm2MediaPool_id'),
+             ('Sm2MpFolder', 'MediaPool'), ('Sm2MediaPool', 'Sm2MediaPool_id'),
+             ('Sm2MediaPool', 'SM_Project_id'), ('Sm2Sequence', 'Sm2Sequence_id'),
              ('Sm2Sequence', 'Sm2Timeline_id'), ('Sm2TiTrack', 'Sm2TiTrack_id'),
              ('Sm2TiTrack', 'Type'), ('Sm2TiTrack', 'Sequence'),
              ('Sm2TiItem', 'Sm2TiTrack_id'), ('Sm2TiItem', 'MediaFilePath'),
