@@ -60,12 +60,17 @@ jobs:
       # which crawled at ~120 kB/s and stalled every attempt, so apt is pinned
       # to the Azure mirror (archive.ubuntu.com as fallback), and each attempt
       # is time-limited and retried with a growing back-off.
+      # The runner's image (e.g. ubuntu24-20261123.1): set in the runner's
+      # environment, not the workflow's `env` context.
+      - name: Runner image
+        id: image
+        run: echo "image=${ImageOS:-unknown}-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
       - name: Cache GTK packages
         id: gtk-cache
         uses: actions/cache@v6
         with:
           path: ~/gtk-debs
-          key: gtk-debs-${{ runner.os }}-${{ env.ImageOS }}-${{ env.ImageVersion }}-v1
+          key: gtk-debs-${{ runner.os }}-${{ steps.image.outputs.image }}-v1
       - name: Install GTK
         timeout-minutes: 15
         env:
