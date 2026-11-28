@@ -824,6 +824,9 @@ fn show(p: &Page) {
     });
 }
 
+/// The Videos page's key in the jobs drawer's task list.
+const TASK: &str = "videos";
+
 /// Runs `job` on a thread with the Resolve bridge; its reply comes back to
 /// [`handle`].
 fn with_bridge(
@@ -849,8 +852,15 @@ fn with_bridge(
 
 fn handle(p: &Page, reply: Reply) {
     if let Reply::Progress(text) = &reply {
+        p.shared.task_progress(TASK, text, None);
         p.status.set_text(text);
         return;
+    }
+    // Ends the drawer's task, if one is running (bringing footage back).
+    match &reply {
+        Reply::Done(text) | Reply::Linked(_, text) => p.shared.task_finish(TASK, true, text),
+        Reply::Error(text) => p.shared.task_finish(TASK, false, text),
+        _ => {}
     }
     if let Reply::Resolve(read) = reply {
         let mut s = p.state.borrow_mut();
@@ -1431,13 +1441,35 @@ fn confirm_bring_back(p: &Page, found: Found) {
             open: found.open,
         };
         let roots = crate::library_page::roots();
-        let doing = if found.plan.to_copy().next().is_some() {
+        let copying = found.plan.to_copy().count();
+        let doing = if copying > 0 {
             "Copying from the NAS…"
         } else {
             "Opening it in Resolve…"
         };
+        if p2.state.borrow().busy {
+            return;
+        }
+        // In the jobs drawer too (#52), where Stop stops the copying.
+        let cancel = library::Cancel::default();
+        let stop = cancel.clone();
+        p2.shared.task_start(
+            TASK,
+            &if copying > 0 {
+                format!(
+                    "Copying {copying} {} of {} here",
+                    if copying == 1 { "clip" } else { "clips" },
+                    found.project
+                )
+            } else {
+                format!("Pointing {} at its footage", found.project)
+            },
+            Some(Rc::new(move || {
+                stop.store(true, std::sync::atomic::Ordering::Relaxed)
+            })),
+        );
         with_bridge(&p2, doing, move |bridge, tx| {
-            let brought = bring_back(bridge, &roots, &found, tx);
+            let brought = bring_back(bridge, &roots, &found, &cancel, tx);
             match brought {
                 Ok((Some(id), text)) => Reply::Linked(id, text),
                 Ok((None, text)) => Reply::Done(text),
@@ -1454,22 +1486,21 @@ fn bring_back(
     bridge: &crate::resolve::Bridge,
     roots: &library::footage::Roots,
     found: &Found,
+    cancel: &library::Cancel,
     tx: &mpsc::Sender<Reply>,
 ) -> Result<(Option<i64>, String)> {
     let library = Library::open_default()?;
     let to_copy: Vec<Clip> = found.plan.to_copy().cloned().collect();
     let mut text = Vec::new();
     if !to_copy.is_empty() {
-        let copied = library::hydrate::copy_here(
-            &library,
-            &to_copy,
-            roots,
-            &library::Cancel::default(),
-            |line, f| {
-                let _ = tx.send(Reply::Progress(format!("{line} · {:.0}%", f * 100.0)));
-            },
-        );
+        let copied = library::hydrate::copy_here(&library, &to_copy, roots, cancel, |line, f| {
+            let _ = tx.send(Reply::Progress(format!("{line} · {:.0}%", f * 100.0)));
+        });
         text.push(copied.text());
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            text.push("Stopped: Resolve wasn't changed.".into());
+            return Ok((None, text.join(" ")));
+        }
     }
     let files: Vec<serde_json::Value> = found
         .plan
