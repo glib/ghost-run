@@ -219,9 +219,11 @@ struct Page {
 
 /// Builds the page (with the Time page that opens over it); the returned
 /// widget goes in the app's stack.
-pub fn page(shared: &Shared) -> gtk::Widget {
+/// The page, and its views (all clips, collections, courses…) for the
+/// window's sidebar.
+pub fn page(shared: &Shared) -> (gtk::Widget, gtk::Widget) {
     let nav = adw::NavigationView::new();
-    let library = library_view(shared);
+    let (library, views) = library_view(shared);
     nav.add(
         &adw::NavigationPage::builder()
             .child(&library)
@@ -240,10 +242,10 @@ pub fn page(shared: &Shared) -> gtk::Widget {
             nav2.push(&time);
         }
     });
-    nav.upcast()
+    (nav.upcast(), views)
 }
 
-fn library_view(shared: &Shared) -> gtk::Widget {
+fn library_view(shared: &Shared) -> (gtk::Widget, gtk::Widget) {
     let window = &shared.window;
     let (tx, commands) = mpsc::channel();
     let (replies, rx) = mpsc::channel();
@@ -399,9 +401,14 @@ fn library_view(shared: &Shared) -> gtk::Widget {
     course_buttons.set_homogeneous(true);
     course_buttons.append(&add_course);
     course_buttons.append(&rename);
-    let course_panel = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    course_panel.set_size_request(180, -1);
-    course_panel.append(&label("Show", "heading"));
+    let course_panel = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    course_panel.set_margin_top(8);
+    course_panel.set_margin_bottom(8);
+    let views_title = label("Show", "heading");
+    views_title.set_margin_start(14);
+    course_panel.append(&views_title);
+    course_buttons.set_margin_start(8);
+    course_buttons.set_margin_end(8);
     course_panel.append(&course_scroller);
     course_panel.append(&course_buttons);
 
@@ -503,8 +510,6 @@ fn library_view(shared: &Shared) -> gtk::Widget {
     body.add_css_class("content");
     content.remove_css_class("content");
     content.set_hexpand(true);
-    body.append(&course_panel);
-    body.append(&gtk::Separator::new(gtk::Orientation::Vertical));
     body.append(&content);
     root.append(&body);
     root.append(&footer);
@@ -703,7 +708,7 @@ fn library_view(shared: &Shared) -> gtk::Widget {
             start_scan(&p);
         }
     });
-    root.upcast()
+    (root.upcast(), course_panel.upcast())
 }
 
 /// Makes the queued proxies, several at once ([`proxy::plan`]), recording
@@ -1622,7 +1627,16 @@ fn table(p: &Page) -> gtk::ColumnView {
                     });
                 }
                 row.append(&picture);
-                row.append(&text);
+                // When it was (or its ride's name) over the file name.
+                let names = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                names.set_valign(gtk::Align::Center);
+                text.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                names.append(&text);
+                let file = label("", "caption");
+                file.add_css_class("dim-label");
+                file.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+                names.append(&file);
+                row.append(&names);
                 li.set_child(Some(&row));
                 let weak = li.downgrade();
                 let page = page.clone();
@@ -1691,7 +1705,13 @@ fn table(p: &Page) -> gtk::ColumnView {
                         .insert(clip.path.clone());
                     let _ = page.thumbs_tx.send((clip.path.clone(), clip.frames_from()));
                 }
-                row.last_child().and_downcast::<gtk::Label>().unwrap()
+                let names = row.last_child().unwrap();
+                names
+                    .last_child()
+                    .and_downcast::<gtk::Label>()
+                    .unwrap()
+                    .set_text(&clip.name());
+                names.first_child().and_downcast::<gtk::Label>().unwrap()
             } else {
                 li.child().and_downcast::<gtk::Label>().unwrap()
             };
@@ -1726,10 +1746,30 @@ fn table(p: &Page) -> gtk::ColumnView {
 }
 
 /// A cell's text and tooltip.
+/// A clip's first line: its ride's name and the time, else when it was
+/// recorded ("Tue 24 Nov 2026, 09:30"), else its file name.
+fn clip_title(s: &State, clip: &Clip) -> String {
+    let when = clip
+        .recorded
+        .as_deref()
+        .and_then(|r| chrono::NaiveDateTime::parse_from_str(r, "%Y-%m-%d %H:%M:%S").ok());
+    let key = library::organise::key(clip);
+    let ride = s
+        .rides
+        .iter()
+        .find(|r| r.name.is_some() && r.clips.contains(&key));
+    match (ride.and_then(|r| r.name.as_deref()), when) {
+        (Some(name), Some(when)) => format!("{name} · {}", when.format("%H:%M")),
+        (Some(name), None) => name.to_owned(),
+        (None, Some(when)) => when.format("%a %-d %b %Y, %H:%M").to_string(),
+        (None, None) => clip.name(),
+    }
+}
+
 fn cell(s: &State, clip: &Clip, column: usize) -> (String, Option<String>) {
     let info = clip.info.as_ref();
     match column {
-        0 => (clip.name(), Some(clip.path.display().to_string())),
+        0 => (clip_title(s, clip), Some(clip.path.display().to_string())),
         1 => {
             let source = match clip.recorded_source.as_str() {
                 "filename" => "From the file name (the camera's clock)",

@@ -171,30 +171,18 @@ pub fn page(shared: &Shared, activity: gtk::Label, close: impl Fn() + 'static) -
         tasks_clear.connect_clicked(move |_| shared.tasks_clear_done());
     }
 
-    let options = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    options.append(&label("Compare with", ""));
-    let compare = gtk::DropDown::from_strings(&["Best lap so far", "Optimal lap so far"]);
-    compare.update_property(&[gtk::accessible::Property::Label(
-        "What each overlay compares the run with",
-    )]);
-    compare.set_tooltip_text(Some(
-        "Best lap: the fastest run before this one. Optimal: the fastest of each sector before it, added up.",
-    ));
-    options.append(&compare);
-    let ghost = gtk::CheckButton::with_label("Ghost");
-    ghost.set_tooltip_text(Some(
-        "A live line under the timer: how far ahead or behind the comparison the run is, all the way down",
-    ));
-    options.append(&ghost);
-    content.append(&options);
+    // What renders will look like and where they go; changed in Settings.
     let where_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let folder = label("", "dim-label");
     folder.set_hexpand(true);
     folder.set_wrap(true);
+    folder.set_xalign(0.0);
     where_row.append(&folder);
     let change_folder = button("Change…");
     change_folder.set_valign(gtk::Align::Center);
-    change_folder.set_tooltip_text(Some("Choose where overlays go (Settings)"));
+    change_folder.set_tooltip_text(Some(
+        "What overlays compare with, the ghost, and where they go (Settings → Overlays)",
+    ));
     where_row.append(&change_folder);
     content.append(&where_row);
 
@@ -304,28 +292,6 @@ pub fn page(shared: &Shared, activity: gtk::Label, close: impl Fn() + 'static) -
         task_rows: Rc::default(),
     };
 
-    compare.set_selected(match shared.settings().comparison {
-        Comparison::BestLap => 0,
-        Comparison::Optimal => 1,
-    });
-    let p = page.clone();
-    compare.connect_selected_notify(move |d| {
-        let mode = if d.selected() == 1 {
-            Comparison::Optimal
-        } else {
-            Comparison::BestLap
-        };
-        if p.shared.settings().comparison != mode {
-            let _ = p.shared.update(|s| s.comparison = mode);
-        }
-    });
-    ghost.set_active(shared.settings().ghost);
-    let p = page.clone();
-    ghost.connect_toggled(move |c| {
-        if p.shared.settings().ghost != c.is_active() {
-            let _ = p.shared.update(|s| s.ghost = c.is_active());
-        }
-    });
     let p = page.clone();
     change_folder.connect_clicked(move |_| crate::settings_dialog::open(&p.shared));
     let p = page.clone();
@@ -1521,12 +1487,22 @@ fn summary(items: &[Item]) -> String {
     }
 }
 
+/// One line on what renders will look like: the comparison, the ghost and
+/// where overlays go.
 fn show_folder(p: &Page) {
-    p.folder
-        .set_text(&match &p.shared.settings().overlay_folder {
-            Some(f) => format!("Overlays go to {}", f.display()),
-            None => "Overlays go in an Overlays folder beside each clip".to_owned(),
-        });
+    let s = p.shared.settings();
+    let compare = match s.comparison {
+        Comparison::BestLap => "the best lap so far",
+        Comparison::Optimal => "the optimal lap so far",
+    };
+    let ghost = if s.ghost { ", with the ghost" } else { "" };
+    let place = match &s.overlay_folder {
+        Some(f) => format!("go to {}", f.display()),
+        None => "go in an Overlays folder beside each clip".to_owned(),
+    };
+    p.folder.set_text(&format!(
+        "Overlays compare with {compare}{ghost}, and {place}."
+    ));
 }
 
 /// Rebuilds the list from the state.
