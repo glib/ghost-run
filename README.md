@@ -70,10 +70,19 @@ pct push 106 scripts/catalog-db-setup.sh /root/catalog-db-setup.sh
 pct exec 106 -- sh /root/catalog-db-setup.sh            # --resolve: only the Resolve part
 ```
 
+From a laptop, copy it to the Proxmox host first
+(`scp scripts/catalog-db-setup.sh root@proxmox:/root/`, then
+`pct push 106 /root/catalog-db-setup.sh /root/catalog-db-setup.sh`).
+
 It makes the `ghost_run` role and database, and lets that role **read**
 Resolve's project databases, which is how the Videos page lists Resolve's
 projects without Resolve running. It prints what to type into Settings, and
-whether the tables Ghost Run reads are there.
+whether the tables Ghost Run reads are there. Type it in on one machine: once
+it connects, Ghost Run keeps the connection in `.ghost-run/shared-catalog.json`
+on the NAS, and Settings on every other machine with the NAS mounted is
+filled in from it (and offers the NAS's password if the one it has stops
+working). Running the script again without `--resolve` makes a new password:
+type it into one machine, and the others pick it up from the NAS.
 
 ## Install (Linux)
 

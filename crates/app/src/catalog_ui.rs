@@ -53,12 +53,25 @@ fn nas() -> Option<PathBuf> {
 }
 
 /// Brings this machine's copy up to date if the catalog is shared and has
-/// changed. Quiet: a failure (the server out of reach) only goes to the log.
+/// changed, and, once the server answered, keeps the connection on the NAS
+/// for other machines (`shared::save_on_nas`). Quiet: a failure (the server
+/// out of reach) only goes to the log.
 pub fn refresh_copy_quietly() {
-    if let Ok(Some(cfg)) = Config::load()
-        && let Err(e) = shared::refresh_copy(&cfg, &library_path(), false)
+    let Ok(Some(cfg)) = Config::load() else {
+        return;
+    };
+    match shared::refresh_copy(&cfg, &library_path(), false) {
+        Ok(_) => save_on_nas_quietly(&cfg),
+        Err(e) => eprintln!("Shared catalog: this machine's copy wasn't refreshed: {e:#}"),
+    }
+}
+
+/// Saves a connection that worked on the NAS, if it's mounted and differs.
+fn save_on_nas_quietly(cfg: &Config) {
+    if let Some(nas) = nas()
+        && let Err(e) = shared::save_on_nas(cfg, &nas)
     {
-        eprintln!("Shared catalog: this machine's copy wasn't refreshed: {e:#}");
+        eprintln!("Shared catalog: the connection wasn't saved on the NAS: {e:#}");
     }
 }
 
@@ -78,7 +91,7 @@ pub fn group(shared: &Shared) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::new();
     group.set_title("Shared catalog");
     group.set_description(Some(
-        "Keep the catalog (clips, drafts, tags, collections, videos, targets, Strava) in a Postgres database every machine uses, such as a ghost_run database on the resolve-db container (scripts/catalog-db-setup.sh makes one). Each machine keeps a copy, opened read-only while the server can't be reached. Local copies, previews, proxies and overlays stay each machine's own. The password is kept in shared-catalog.json in Ghost Run's data folder, readable only by you.",
+        "Keep the catalog (clips, drafts, tags, collections, videos, targets, Strava) in a Postgres database every machine uses, such as a ghost_run database on the resolve-db container (scripts/catalog-db-setup.sh makes one). Each machine keeps a copy, opened read-only while the server can't be reached. Local copies, previews, proxies and overlays stay each machine's own. The password is kept in shared-catalog.json in Ghost Run's data folder, and, once a machine has connected, in .ghost-run/shared-catalog.json on the NAS, so other machines with the NAS mounted are filled in from it.",
     ));
     let rows: Rows = Default::default();
     fill(shared, &group, &rows, None);
@@ -109,19 +122,53 @@ fn fill(shared: &Shared, group: &adw::PreferencesGroup, rows: &Rows, note: Optio
             add(row.clone().upcast());
             let w = row.clone();
             let cfg2 = cfg.clone();
+            let (s, g, r) = (shared.clone(), group.clone(), rows.clone());
             in_background(
                 move || {
                     shared::retry_now();
-                    shared::reachable(&cfg2)
+                    let reached = shared::reachable(&cfg2);
+                    if reached.is_ok() {
+                        save_on_nas_quietly(&cfg2);
+                    }
+                    // A new password another machine connected with.
+                    let newer = reached
+                        .is_err()
+                        .then(|| nas().and_then(|n| shared::on_nas(&n)))
+                        .flatten()
+                        .filter(|n| n.same_catalog(&cfg2) && n.password != cfg2.password);
+                    (reached, newer)
                 },
-                move |r: Result<()>| {
-                    if w.subtitle().is_some_and(|s| s == "Checking the server…") {
-                        w.set_subtitle(&match r {
-                            Ok(()) => "Connected. This machine keeps a copy for when it isn't."
-                                .to_owned(),
-                            Err(e) => format!(
-                                "Can't reach it now: the Library shows this machine's copy, read-only. ({e:#})"
-                            ),
+                move |(reached, newer): (Result<()>, Option<Config>)| {
+                    if !w.subtitle().is_some_and(|s| s == "Checking the server…") {
+                        return;
+                    }
+                    w.set_subtitle(&match reached {
+                        Ok(()) => {
+                            "Connected. This machine keeps a copy for when it isn't.".to_owned()
+                        }
+                        Err(e) if newer.is_some() => format!(
+                            "Can't reach it with this machine's password, and the NAS has another one, saved by a machine that connected. ({e:#})"
+                        ),
+                        Err(e) => format!(
+                            "Can't reach it now: the Library shows this machine's copy, read-only. ({e:#})"
+                        ),
+                    });
+                    if let Some(newer) = newer {
+                        let use_it = gtk::Button::with_label("Use the NAS's password");
+                        use_it.set_valign(gtk::Align::Center);
+                        use_it.add_css_class("suggested-action");
+                        w.add_suffix(&use_it);
+                        let (s, g, r) = (s.clone(), g.clone(), r.clone());
+                        use_it.connect_clicked(move |_| {
+                            let note = match newer.save_to(&shared::config_path()) {
+                                Ok(()) => {
+                                    shared::retry_now();
+                                    None
+                                }
+                                Err(e) => Some(format!("Couldn't save it: {e:#}")),
+                            };
+                            fill(&s, &g, &r, note);
+                            s.notify(Change::Catalog);
                         });
                     }
                 },
@@ -130,6 +177,7 @@ fn fill(shared: &Shared, group: &adw::PreferencesGroup, rows: &Rows, note: Optio
             stop.connect_clicked(move |_| confirm_stop(&s, &g, &r, cfg.clone()));
         }
         Ok(None) | Err(_) => {
+            let noted = note.is_some();
             let defaults = Config::default();
             let host = adw::EntryRow::builder().title("Server").build();
             let port = adw::EntryRow::builder()
@@ -156,6 +204,36 @@ fn fill(shared: &Shared, group: &adw::PreferencesGroup, rows: &Rows, note: Optio
             connect.set_valign(gtk::Align::Center);
             connect.add_css_class("suggested-action");
             row.add_suffix(&connect);
+            {
+                let (host, port, database, user, password, w) = (
+                    host.clone(),
+                    port.clone(),
+                    database.clone(),
+                    user.clone(),
+                    password.clone(),
+                    row.clone(),
+                );
+                in_background(
+                    || nas().and_then(|n| shared::on_nas(&n)),
+                    move |found: Option<Config>| {
+                        let Some(cfg) = found else { return };
+                        if !host.text().is_empty() || !password.text().is_empty() {
+                            return;
+                        }
+                        host.set_text(&cfg.host);
+                        port.set_text(&cfg.port.to_string());
+                        database.set_text(&cfg.database);
+                        user.set_text(&cfg.user);
+                        password.set_text(&cfg.password);
+                        if !noted {
+                            w.set_subtitle(&format!(
+                                "Filled in from the NAS: {}, as a machine that connected saved it. Connect… to use it.",
+                                cfg.describe()
+                            ));
+                        }
+                    },
+                );
+            }
             for r in [
                 host.clone().upcast::<gtk::Widget>(),
                 port.clone().upcast(),
@@ -269,13 +347,17 @@ fn confirm_start(
         let (s, g, r, cfg) = (s.clone(), g.clone(), r.clone(), cfg.clone());
         in_background(
             move || {
-                shared::start(
+                let started = shared::start(
                     &cfg,
                     &library_path(),
                     nas(),
                     copy_in,
                     &shared::config_path(),
-                )
+                );
+                if started.is_ok() {
+                    save_on_nas_quietly(&cfg);
+                }
+                started
             },
             move |result| {
                 let note = match result {
