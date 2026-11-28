@@ -12,29 +12,66 @@ use gtk::cairo;
 use timer_core::timing::format_duration;
 use timer_core::tracks::{CourseSummary, Point, RECENT_RUNS, SectorGap};
 
-// The app's dark palette (ui/style.css): accent for the personal best, a
-// recessive grey for each run, muted ink for the grid, text and target.
-const ACCENT: (f64, f64, f64) = (
-    0x7a as f64 / 255.0,
-    0xa2 as f64 / 255.0,
-    0xf7 as f64 / 255.0,
-);
-const RUN: (f64, f64, f64) = (
-    0x8a as f64 / 255.0,
-    0x94 as f64 / 255.0,
-    0xa3 as f64 / 255.0,
-);
-const INK: (f64, f64, f64) = (
-    0xae as f64 / 255.0,
-    0xb8 as f64 / 255.0,
-    0xc5 as f64 / 255.0,
-);
-const SURFACE: (f64, f64, f64) = (
-    0x15 as f64 / 255.0,
-    0x18 as f64 / 255.0,
-    0x1d as f64 / 255.0,
-);
-const GRID: (f64, f64, f64, f64) = (1.0, 1.0, 1.0, 0.08);
+type Rgb = (f64, f64, f64);
+
+/// The chart's colours: accent for the personal best, a recessive grey for
+/// each run, muted ink for the grid, text and target, and the surface each
+/// dot is ringed with.
+#[derive(Clone, Copy)]
+struct Palette {
+    accent: Rgb,
+    run: Rgb,
+    ink: Rgb,
+    surface: Rgb,
+    grid: (f64, f64, f64, f64),
+}
+
+const fn hex(v: u32) -> Rgb {
+    (
+        ((v >> 16) & 0xff) as f64 / 255.0,
+        ((v >> 8) & 0xff) as f64 / 255.0,
+        (v & 0xff) as f64 / 255.0,
+    )
+}
+
+/// The video chart card's palette (`cards`): fixed, whatever the app's theme.
+const VIDEO: Palette = Palette {
+    accent: hex(0x7aa2f7),
+    run: hex(0x8a94a3),
+    ink: hex(0xaeb8c5),
+    surface: hex(0x15181d),
+    grid: (1.0, 1.0, 1.0, 0.08),
+};
+
+/// On the page: the theme's text colour (the parent's) and accent (the
+/// chart's own, `.trend-chart` in ui/style.css), so it follows dark, light
+/// and the desktop's accent.
+fn page_palette(chart: &gtk::DrawingArea) -> Palette {
+    let fg = chart
+        .parent()
+        .map(|p| p.color())
+        .unwrap_or_else(|| chart.color());
+    let accent = chart.color();
+    let (r, g, b) = (fg.red() as f64, fg.green() as f64, fg.blue() as f64);
+    let mix = |a: f64| (r * a, g * a, b * a);
+    let dark = adw::StyleManager::default().is_dark();
+    Palette {
+        accent: (
+            accent.red() as f64,
+            accent.green() as f64,
+            accent.blue() as f64,
+        ),
+        run: if dark { mix(0.62) } else { (0.45, 0.47, 0.5) },
+        ink: if dark { mix(0.75) } else { (0.33, 0.35, 0.38) },
+        surface: if dark { hex(0x222226) } else { hex(0xfafafb) },
+        grid: (r, g, b, 0.1),
+    }
+}
+
+fn hex_of((r, g, b): Rgb) -> String {
+    let c = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", c(r), c(g), c(b))
+}
 
 const LEFT: f64 = 70.0;
 const RIGHT: f64 = 16.0;
@@ -104,9 +141,10 @@ impl TrackView {
 
         let data: Rc<RefCell<Chart>> = Rc::default();
         let d = data.clone();
-        chart.set_draw_func(move |_, cr, w, h| {
+        chart.add_css_class("trend-chart");
+        chart.set_draw_func(move |area, cr, w, h| {
             let mut chart = d.borrow_mut();
-            let _ = draw(&mut chart, cr, w as f64, h as f64);
+            let _ = draw(&mut chart, &page_palette(area), cr, w as f64, h as f64);
         });
         let d = data.clone();
         chart.connect_query_tooltip(move |_, x, y, _, tooltip| {
@@ -177,8 +215,11 @@ impl TrackView {
             (Some(t), None) => format!("Target {}", time(t)),
         });
         self.gaps.set_markup(&gaps_text(gaps));
+        let palette = page_palette(&self.chart);
         self.legend.set_markup(&format!(
-            "<span foreground=\"#8a94a3\">●</span> each counted run    <span foreground=\"#7aa2f7\">━━</span> personal best{}",
+            "<span foreground=\"{}\">●</span> each counted run    <span foreground=\"{}\">━━</span> personal best{}",
+            hex_of(palette.run),
+            hex_of(palette.accent),
             if target.is_some() { "    ┄┄ target" } else { "" }
         ));
         let has_points = !points.is_empty();
@@ -263,17 +304,23 @@ pub fn paint(
         target,
         drawn: Vec::new(),
     };
-    draw(&mut chart, cr, w, h)
+    draw(&mut chart, &VIDEO, cr, w, h)
 }
 
-pub const CHART_SURFACE: (f64, f64, f64) = SURFACE;
-pub const CHART_INK: (f64, f64, f64) = INK;
+pub const CHART_SURFACE: (f64, f64, f64) = VIDEO.surface;
+pub const CHART_INK: (f64, f64, f64) = VIDEO.ink;
 
 fn rgb(cr: &cairo::Context, (r, g, b): (f64, f64, f64)) {
     cr.set_source_rgb(r, g, b);
 }
 
-fn draw(chart: &mut Chart, cr: &cairo::Context, w: f64, h: f64) -> Result<(), cairo::Error> {
+fn draw(
+    chart: &mut Chart,
+    pal: &Palette,
+    cr: &cairo::Context,
+    w: f64,
+    h: f64,
+) -> Result<(), cairo::Error> {
     chart.drawn.clear();
     if chart.points.is_empty() {
         return Ok(());
@@ -305,18 +352,18 @@ fn draw(chart: &mut Chart, cr: &cairo::Context, w: f64, h: f64) -> Result<(), ca
     cr.set_font_size(11.0);
     for lap in ticks(lo, hi) {
         let py = y(lap).round() + 0.5;
-        cr.set_source_rgba(GRID.0, GRID.1, GRID.2, GRID.3);
+        cr.set_source_rgba(pal.grid.0, pal.grid.1, pal.grid.2, pal.grid.3);
         cr.move_to(LEFT, py);
         cr.line_to(w - RIGHT, py);
         cr.stroke()?;
-        rgb(cr, INK);
+        rgb(cr, pal.ink);
         let text = time(lap).trim_end_matches(".000").to_owned();
         let ext = cr.text_extents(&text)?;
         cr.move_to(LEFT - 8.0 - ext.width(), py + ext.height() / 2.0);
         cr.show_text(&text)?;
     }
     // First and last day under the plot.
-    rgb(cr, INK);
+    rgb(cr, pal.ink);
     let day = |p: &Point| p.when.with_timezone(&Local).format("%Y-%m-%d").to_string();
     let first = day(&chart.points[0]);
     cr.move_to(LEFT, h - 8.0);
@@ -331,7 +378,7 @@ fn draw(chart: &mut Chart, cr: &cairo::Context, w: f64, h: f64) -> Result<(), ca
     // Target: a dashed line in muted ink, labelled at the right.
     if let Some(t) = chart.target {
         let py = y(t).round() + 0.5;
-        rgb(cr, INK);
+        rgb(cr, pal.ink);
         cr.set_dash(&[4.0, 4.0], 0.0);
         cr.move_to(LEFT, py);
         cr.line_to(w - RIGHT, py);
@@ -345,7 +392,7 @@ fn draw(chart: &mut Chart, cr: &cairo::Context, w: f64, h: f64) -> Result<(), ca
     // Personal best: a step line from each new best to the next, on to the
     // last run.
     let bests: Vec<&Point> = chart.points.iter().filter(|p| p.new_best).collect();
-    rgb(cr, ACCENT);
+    rgb(cr, pal.accent);
     cr.set_line_width(2.0);
     cr.set_line_join(cairo::LineJoin::Round);
     for (i, b) in bests.iter().enumerate() {
@@ -368,10 +415,10 @@ fn draw(chart: &mut Chart, cr: &cairo::Context, w: f64, h: f64) -> Result<(), ca
     for p in &chart.points {
         let (px, py) = (x(p.when.timestamp() as f64), y(p.lap_seconds));
         let r = if p.new_best { 5.0 } else { 4.0 };
-        rgb(cr, SURFACE);
+        rgb(cr, pal.surface);
         cr.arc(px, py, r + 2.0, 0.0, std::f64::consts::TAU);
         cr.fill()?;
-        rgb(cr, if p.new_best { ACCENT } else { RUN });
+        rgb(cr, if p.new_best { pal.accent } else { pal.run });
         cr.arc(px, py, r, 0.0, std::f64::consts::TAU);
         cr.fill()?;
         chart.drawn.push((px, py));
