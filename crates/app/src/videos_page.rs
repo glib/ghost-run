@@ -1240,8 +1240,10 @@ fn hydrate_and_open(p: &Page, project: String, timeline: Option<String>) {
     let roots = crate::library_page::roots();
     with_bridge(p, "Looking for its footage…", move |bridge, tx| {
         let plan = match files {
-            Some(files) => match Library::open_default().and_then(|l| l.clips()) {
-                Ok(clips) => library::relink::plan(&clips, &roots, &files),
+            Some(files) => match Library::open_default().and_then(|l| Ok((l.clips()?, l))) {
+                Ok((clips, lib)) => {
+                    library::relink::plan(&clips, &roots.clone().with_others(&lib), &files)
+                }
                 Err(e) => return Reply::Error(format!("Not opened: {e:#}")),
             },
             None => library::relink::Plan::default(),
@@ -1330,12 +1332,13 @@ fn find_footage(
             })
         })
         .collect();
-    let clips = Library::open_default()?.clips()?;
+    let lib = Library::open_default()?;
+    let clips = lib.clips()?;
     Ok(Found {
         project: reply["project"].as_str().unwrap_or_default().to_owned(),
         timeline: reply["timeline"].as_str().map(str::to_owned),
         whole,
-        plan: library::relink::plan(&clips, roots, &files),
+        plan: library::relink::plan(&clips, &roots.clone().with_others(&lib), &files),
         free: roots.local.as_deref().and_then(library::relink::free_bytes),
         open: false,
     })

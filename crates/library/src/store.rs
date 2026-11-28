@@ -99,8 +99,9 @@ pub struct Library {
 /// collections and ride names. 8: videos, their clips and usage. 9: cards
 /// in videos. 10: features and captions. 11: Strava. 12: this machine's
 /// part moved to its own file; clips under the footage root stored by
-/// their path in it, others with their machine's name.
-const VERSION: u32 = 12;
+/// their path in it, others with their machine's name. 13: each machine's
+/// local root (`machine_roots`).
+const VERSION: u32 = 13;
 
 /// The machine file's: 1, clips' local copy, preview and proxy, and renders.
 const MACHINE_VERSION: u32 = 1;
@@ -190,6 +191,9 @@ impl Library {
             Self::create_feature_tables(conn)?;
             Self::create_strava_tables(conn)?;
             move_machine_part(&db, &local, &machine)?;
+        }
+        if version < 13 {
+            create_machine_roots(conn)?;
         }
         let library = Self {
             db,
@@ -538,6 +542,18 @@ fn create_machine_tables(local: &Db) -> Result<()> {
 }
 
 /// Schema 11's own tables, as later ones changed them.
+/// 13: where each machine sharing the catalog keeps its local copies.
+fn create_machine_roots(db: &rusqlite::Connection) -> Result<()> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS machine_roots (
+           machine TEXT PRIMARY KEY,
+           local_root TEXT NOT NULL
+         );",
+    )?;
+    db.pragma_update(None, "user_version", VERSION)?;
+    Ok(())
+}
+
 fn create_tables_before_12(db: &rusqlite::Connection) -> Result<()> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS clips (
@@ -812,6 +828,57 @@ impl Library {
         Ok(())
     }
 
+    /// Records where this machine keeps its local copies, for the other
+    /// machines sharing the catalog (#77). Writes only when it changed, and
+    /// not at all while the catalog is read-only.
+    pub fn note_local_root(&self, local: Option<&Path>) -> Result<()> {
+        if self.read_only().is_some() {
+            return Ok(());
+        }
+        let had = self
+            .db
+            .query(
+                "SELECT local_root FROM machine_roots WHERE machine = $1",
+                &[&self.machine],
+            )?
+            .first()
+            .map(|r| r.get::<String>(0))
+            .transpose()?;
+        match local {
+            Some(root) => {
+                let text = path_text(root);
+                if had.as_deref() != Some(text.as_str()) {
+                    self.db.execute(
+                        "INSERT INTO machine_roots (machine, local_root) VALUES ($1, $2)
+                         ON CONFLICT (machine) DO UPDATE SET local_root = excluded.local_root",
+                        &[&self.machine, &text],
+                    )?;
+                }
+            }
+            None if had.is_some() => {
+                self.db.execute(
+                    "DELETE FROM machine_roots WHERE machine = $1",
+                    &[&self.machine],
+                )?;
+            }
+            None => {}
+        }
+        Ok(())
+    }
+
+    /// The other machines' local roots, by machine name.
+    pub fn other_local_roots(&self) -> Result<Vec<(String, PathBuf)>> {
+        self.db
+            .query(
+                "SELECT machine, local_root FROM machine_roots WHERE machine <> $1
+                 ORDER BY machine",
+                &[&self.machine],
+            )?
+            .iter()
+            .map(|r| Ok((r.get::<String>(0)?, PathBuf::from(r.get::<String>(1)?))))
+            .collect()
+    }
+
     /// Every clip's draft.
     pub fn drafts(&self) -> Result<HashMap<PathBuf, Draft>> {
         self.db
@@ -951,6 +1018,51 @@ mod tests {
         assert_eq!(lib.target("c").unwrap(), Some(150.0));
         lib.set_target("c", None).unwrap();
         assert_eq!(lib.target("c").unwrap(), None);
+    }
+
+    /// Each machine sharing a catalog records its local root; the others see
+    /// it (#77). Unchanged roots aren't rewritten; no root removes the row.
+    #[test]
+    fn machines_see_each_others_local_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("l.sqlite3");
+        let open = |name: &str| {
+            Library::open_with(
+                &shared,
+                &dir.path().join(format!("{name}.machine.sqlite3")),
+                None,
+                name.into(),
+            )
+            .unwrap()
+        };
+        let desk = open("desk");
+        let laptop = open("laptop");
+        desk.note_local_root(Some(Path::new("/var/home/me/Editing")))
+            .unwrap();
+        laptop
+            .note_local_root(Some(Path::new("/home/me/Editing")))
+            .unwrap();
+        desk.note_local_root(Some(Path::new("/var/home/me/Editing")))
+            .unwrap();
+        assert_eq!(
+            desk.other_local_roots().unwrap(),
+            vec![("laptop".to_owned(), PathBuf::from("/home/me/Editing"))]
+        );
+        assert_eq!(
+            laptop.other_local_roots().unwrap(),
+            vec![("desk".to_owned(), PathBuf::from("/var/home/me/Editing"))]
+        );
+        let roots = crate::footage::Roots {
+            local: Some("/home/me/Editing".into()),
+            ..Default::default()
+        }
+        .with_others(&laptop);
+        assert_eq!(
+            roots.other_locals,
+            vec![PathBuf::from("/var/home/me/Editing")]
+        );
+        laptop.note_local_root(None).unwrap();
+        assert!(desk.other_local_roots().unwrap().is_empty());
     }
 
     #[test]

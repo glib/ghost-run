@@ -323,6 +323,7 @@ mod tests {
             nas_online: true,
             local: Some(tmp.path().join("edit")),
             catalog: tmp.path().join("catalog"),
+            other_locals: Vec::new(),
         };
         let edit = |rel: &str| tmp.path().join("edit").join(rel);
         let clips = [
@@ -409,6 +410,7 @@ mod tests {
             nas_online: true,
             local: Some(tmp.path().join("edit")),
             catalog: tmp.path().join("catalog"),
+            other_locals: Vec::new(),
         };
         let here = tmp.path().join("edit/2026/2026-06-16/B.MP4.mov");
         std::fs::create_dir_all(here.parent().unwrap()).unwrap();

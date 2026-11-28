@@ -110,6 +110,10 @@ pub fn scan(
 ) -> Result<ScanReport> {
     progress(Progress::Looking(0));
     library.rekey()?;
+    // For the other machines sharing the catalog (#77).
+    if let Err(e) = library.note_local_root(roots.local.as_deref()) {
+        eprintln!("This machine's local root wasn't recorded: {e:#}");
+    }
     let mut paths = find(folders, cancel);
     // While the NAS is offline, its clips stay as last catalogued. So do
     // clips stored under a footage root this machine hasn't set (a shared
@@ -323,6 +327,7 @@ mod tests {
             nas_online: true,
             local: Some(root.join(local)),
             catalog: root.join("catalog"),
+            other_locals: Vec::new(),
         };
         let shared = root.join("library.sqlite3");
         let open = |machine: &str, nas: &str| {
@@ -387,6 +392,7 @@ mod tests {
             nas_online: true,
             local: Some(root.join("edit")),
             catalog: root.join("catalog"),
+            other_locals: Vec::new(),
         };
         for f in [
             "nas/2026/2026-11-24/DJI_1.MP4",

@@ -301,6 +301,7 @@ mod tests {
             nas_online: true,
             local: Some(tmp.path().join("edit")),
             catalog: tmp.path().join("catalog"),
+            other_locals: Vec::new(),
         };
         let original = tmp
             .path()
