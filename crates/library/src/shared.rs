@@ -28,7 +28,7 @@ use crate::db::{Db, ToValue, Value};
 use crate::store::Library;
 
 /// The schema this Ghost Run writes (the same number as SQLite's).
-pub const SCHEMA: u32 = 12;
+pub const SCHEMA: u32 = 13;
 
 /// How long connecting may take before the server counts as unreachable.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -366,6 +366,7 @@ pub const TABLES: &[(&str, &[&str])] = &[
             "elapsed_seconds",
         ],
     ),
+    ("machine_roots", &["machine", "local_root"]),
 ];
 
 /// Tables with a generated id, whose sequence follows copied-in rows.
@@ -478,6 +479,10 @@ CREATE TABLE IF NOT EXISTS strava_efforts (
   name TEXT NOT NULL,
   start_local TEXT NOT NULL,
   elapsed_seconds DOUBLE PRECISION NOT NULL
+);
+CREATE TABLE IF NOT EXISTS machine_roots (
+  machine TEXT PRIMARY KEY,
+  local_root TEXT NOT NULL
 );
 CREATE SEQUENCE IF NOT EXISTS ghost_run_changes;
 CREATE OR REPLACE FUNCTION ghost_run_changed() RETURNS trigger LANGUAGE plpgsql AS $$

@@ -379,6 +379,7 @@ mod tests {
             nas_online: true,
             local: Some(tmp.path().join(name).join("edit")),
             catalog: tmp.path().join(name).join("catalog"),
+            other_locals: Vec::new(),
         };
         let (desktop, laptop) = (machine("desktop"), machine("laptop"));
         let cancel = Cancel::default();

@@ -19,7 +19,7 @@ use crate::shared::{Change, Shared};
 const COPY_EVERY: Duration = Duration::from_secs(120);
 
 /// Runs `work` on a thread and hands its answer to `done` on the main thread.
-fn in_background<T: Send + 'static>(
+pub(crate) fn in_background<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
     done: impl FnOnce(T) + 'static,
 ) {
