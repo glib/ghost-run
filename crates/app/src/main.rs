@@ -1,5 +1,6 @@
 //! Ghost Run: the desktop app (no arguments) and the headless import commands.
 
+mod appearance;
 mod cards;
 mod catalog_ui;
 mod courses;

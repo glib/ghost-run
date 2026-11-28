@@ -170,7 +170,12 @@ fn worker(rx: mpsc::Receiver<Command>, tx: mpsc::Sender<Reply>, events: Events, 
     });
 }
 fn build(app: &adw::Application, demo: bool) {
-    adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
+    crate::appearance::apply(
+        library::settings::AppSettings::load()
+            .unwrap_or_default()
+            .appearance,
+    );
+    crate::appearance::install(&gtk::gdk::Display::default().unwrap());
     let css = gtk::CssProvider::new();
     css.load_from_string(include_str!("style.css"));
     gtk::style_context_add_provider_for_display(
@@ -197,15 +202,9 @@ fn build(app: &adw::Application, demo: bool) {
         since: None,
         activities: Default::default(),
     }));
-    let text_css = gtk::CssProvider::new();
-    text_css.load_from_string(&format!(
-        "window {{ font-size: {}px; }}",
-        state.borrow().settings.text_scale * 15.
-    ));
-    gtk::style_context_add_provider_for_display(
+    set_text_size(
         &gtk::gdk::Display::default().unwrap(),
-        &text_css,
-        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+        state.borrow().settings.text_scale,
     );
     let (tx, commands) = mpsc::channel();
     let (replies, rx) = mpsc::channel();
@@ -1267,6 +1266,29 @@ fn details_dialog(v: &View, row: Row) {
     });
     dialog.present();
 }
+thread_local! {
+    static TEXT_SIZE: (gtk::CssProvider, std::cell::Cell<bool>) =
+        (gtk::CssProvider::new(), std::cell::Cell::new(false));
+}
+/// The Import settings' text size, over the desktop's own font size: nothing
+/// at 100%, so the desktop's font setting decides. One provider, reloaded,
+/// so going back to 100% undoes a bigger size.
+fn set_text_size(display: &gtk::gdk::Display, scale: f64) {
+    TEXT_SIZE.with(|(provider, added)| {
+        provider.load_from_string(&if (scale - 1.0).abs() < 0.01 {
+            String::new()
+        } else {
+            format!("window {{ font-size: {:.0}%; }}", scale * 100.0)
+        });
+        if !added.replace(true) {
+            gtk::style_context_add_provider_for_display(
+                display,
+                provider,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+            );
+        }
+    });
+}
 fn action_button(title: &str) -> gtk::Button {
     let button = gtk::Button::with_label(title);
     button.add_css_class("ingest-action");
@@ -1315,15 +1337,9 @@ fn settings_feedback(v: &View, message: &str) {
 }
 fn save_appearance(v: &View) {
     let s = v.state.borrow();
-    let css = gtk::CssProvider::new();
-    css.load_from_string(&format!(
-        "window {{ font-size: {}px; }}",
-        s.settings.text_scale * 15.
-    ));
-    gtk::style_context_add_provider_for_display(
+    set_text_size(
         &gtk::prelude::WidgetExt::display(&v.window),
-        &css,
-        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+        s.settings.text_scale,
     );
     let result = if s.demo { Ok(()) } else { s.settings.save() };
     drop(s);
