@@ -1462,6 +1462,14 @@ fn hydrate_and_open(p: &Page, project: String, timeline: Option<String>) {
             free: roots.local.as_deref().and_then(library::relink::free_bytes),
             open: true,
         };
+        if found.plan.proxies_ready(&roots) && found.plan.missing.is_empty() {
+            // Edited here on proxies (decision 0009): open it, their links checked.
+            let cancel = library::Cancel::default();
+            return match bring_back(bridge, &roots, &found, true, &cancel, tx) {
+                Ok((_, text)) => Reply::Done(text),
+                Err(e) => Reply::Error(format!("Not opened: {e:#}")),
+            };
+        }
         if found.plan.steps.is_empty() {
             // Nothing to copy or relink: open it now.
             return match open_in_resolve(bridge, &found.project, found.timeline.as_deref(), tx) {
@@ -1618,8 +1626,26 @@ fn confirm_bring_back(p: &Page, found: Found) {
         ));
         return;
     }
+    let roots = crate::library_page::roots();
     let room = found.free.is_none_or(|f| f >= plan.bytes());
+    // Decision 0009: files the project names at their fixed local paths can
+    // be edited on their proxies alone.
+    let proxy_steps = plan.proxy_steps(&roots).count();
+    let proxy_bytes = plan.proxy_bytes(&roots);
+    let proxy_room = found.free.is_none_or(|f| f >= proxy_bytes);
     let mut body = plan_text(&found);
+    if proxy_steps > 0 {
+        body.push_str(&format!(
+            "\n\nOr bring only their proxies, about {}, to edit on here: Resolve plays the proxies, and the originals are needed only to render (on a machine that has them).",
+            library::hydrate::size_text(proxy_bytes)
+        ));
+        if proxy_steps < plan.to_copy().count() {
+            body.push_str(&format!(
+                " {} of the files have moved since the project used them, so they're left out of that.",
+                plan.to_copy().count() - proxy_steps
+            ));
+        }
+    }
     if !room {
         body.push_str("\n\nThere isn't room for the copies here: remove some local copies first (Library → Local copies).");
     }
@@ -1650,16 +1676,28 @@ fn confirm_bring_back(p: &Page, found: Found) {
                 },
             ),
         ]);
-        dialog.set_response_appearance("go", adw::ResponseAppearance::Suggested);
         dialog.set_response_enabled("go", room);
+        if proxy_steps > 0 {
+            dialog.add_response("proxies", "Proxies only");
+            dialog.set_response_enabled("proxies", proxy_room);
+        }
+        // A laptop edits on proxies; a machine without a battery copies.
+        let suggested = if proxy_steps > 0 && library::power::has_battery() {
+            "proxies"
+        } else {
+            "go"
+        };
+        dialog.set_response_appearance(suggested, adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some(suggested));
     }
     dialog.set_close_response("cancel");
     let p2 = p.clone();
     let found = Rc::new(found);
     dialog.connect_response(None, move |_, r| {
-        if r != "go" {
+        if r != "go" && r != "proxies" {
             return;
         }
+        let proxies = r == "proxies";
         let found = Found {
             project: found.project.clone(),
             timeline: found.timeline.clone(),
@@ -1669,11 +1707,15 @@ fn confirm_bring_back(p: &Page, found: Found) {
             open: found.open,
         };
         let roots = crate::library_page::roots();
-        let copying = found.plan.to_copy().count();
-        let doing = if copying > 0 {
-            "Copying from the NAS…"
+        let copying = if proxies {
+            found.plan.proxy_steps(&roots).count()
         } else {
-            "Opening it in Resolve…"
+            found.plan.to_copy().count()
+        };
+        let doing = match (copying > 0, proxies) {
+            (true, true) => "Bringing proxies from the NAS…",
+            (true, false) => "Copying from the NAS…",
+            _ => "Opening it in Resolve…",
         };
         if p2.state.borrow().busy {
             return;
@@ -1683,7 +1725,13 @@ fn confirm_bring_back(p: &Page, found: Found) {
         let stop = cancel.clone();
         p2.shared.task_start(
             TASK,
-            &if copying > 0 {
+            &if copying > 0 && proxies {
+                format!(
+                    "Bringing {copying} {} of {} here",
+                    if copying == 1 { "proxy" } else { "proxies" },
+                    found.project
+                )
+            } else if copying > 0 {
                 format!(
                     "Copying {copying} {} of {} here",
                     if copying == 1 { "clip" } else { "clips" },
@@ -1697,7 +1745,7 @@ fn confirm_bring_back(p: &Page, found: Found) {
             })),
         );
         with_bridge(&p2, doing, move |bridge, tx| {
-            let brought = bring_back(bridge, &roots, &found, &cancel, tx);
+            let brought = bring_back(bridge, &roots, &found, proxies, &cancel, tx);
             match brought {
                 Ok((Some(id), text)) => Reply::Linked(id, text),
                 Ok((None, text)) => Reply::Done(text),
@@ -1708,22 +1756,39 @@ fn confirm_bring_back(p: &Page, found: Found) {
     dialog.present(Some(&p.shared.window));
 }
 
-/// Copies the plan's NAS clips here, points Resolve at each clip's file and
-/// links the open timeline as a video; the video and a sentence.
+/// Copies the plan's NAS clips here (or, with `proxies`, only the proxies of
+/// those the project names at their fixed local paths: decision 0009),
+/// points Resolve at each clip's file (or links its proxy) and links the
+/// open timeline as a video; the video and a sentence.
 fn bring_back(
     bridge: &crate::resolve::Bridge,
     roots: &library::footage::Roots,
     found: &Found,
+    proxies: bool,
     cancel: &library::Cancel,
     tx: &mpsc::Sender<Reply>,
 ) -> Result<(Option<i64>, String)> {
     let library = Library::open_default()?;
-    let to_copy: Vec<Clip> = found.plan.to_copy().cloned().collect();
+    let to_copy: Vec<Clip> = if proxies {
+        found
+            .plan
+            .proxy_steps(roots)
+            .filter(|s| !s.proxy(roots).is_some_and(|p| p.is_file()))
+            .map(|s| s.clip.clone())
+            .collect()
+    } else {
+        found.plan.to_copy().cloned().collect()
+    };
     let mut text = Vec::new();
     if !to_copy.is_empty() {
-        let copied = library::hydrate::copy_here(&library, &to_copy, roots, cancel, |line, f| {
+        let progress = |line: String, f: f64| {
             let _ = tx.send(Reply::Progress(format!("{line} · {:.0}%", f * 100.0)));
-        });
+        };
+        let copied = if proxies {
+            library::hydrate::proxies_here(&library, &to_copy, roots, cancel, progress)
+        } else {
+            library::hydrate::copy_here(&library, &to_copy, roots, cancel, progress)
+        };
         text.push(copied.text());
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             text.push("Stopped: Resolve wasn't changed.".into());
@@ -1734,11 +1799,17 @@ fn bring_back(
         .plan
         .steps
         .iter()
-        .map(|step| (step, step.target(roots)))
-        .filter(|(_, target)| target.is_file())
-        .map(|(step, target)| {
-            let proxy = Some(library::proxy::proxy_path(&target)).filter(|p| p.is_file());
-            serde_json::json!({"path": step.old, "new": target, "proxy": proxy})
+        .filter_map(|step| {
+            let target = step.target(roots);
+            let proxy = step.proxy(roots).filter(|p| p.is_file());
+            if target.is_file() {
+                Some(serde_json::json!({"path": step.old, "new": target, "proxy": proxy}))
+            } else if proxies && step.at_fixed_path(roots) {
+                // The original stays offline here: only its proxy is linked.
+                proxy.map(|p| serde_json::json!({"path": step.old, "new": null, "proxy": p}))
+            } else {
+                None
+            }
         })
         .collect();
     if found.open {
@@ -1755,7 +1826,18 @@ fn bring_back(
         "files": files,
     }))?;
     let relinked = reply["relinked"].as_u64().unwrap_or(0);
-    let mut line = format!("Resolve now uses {relinked} of them in {}.", found.project);
+    let linked = reply["proxies"].as_u64().unwrap_or(0);
+    let mut line = match (relinked, linked) {
+        (0, n) if n > 0 => format!(
+            "Resolve plays the proxies of {n} of them in {}: render where the originals are.",
+            found.project
+        ),
+        (r, 0) => format!("Resolve now uses {r} of them in {}.", found.project),
+        (r, n) => format!(
+            "Resolve now uses {r} of them in {}, and plays the proxies of {n} more.",
+            found.project
+        ),
+    };
     let notes: Vec<&str> = reply["notes"]
         .as_array()
         .map(|n| n.iter().filter_map(|v| v.as_str()).collect())

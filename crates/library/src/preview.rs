@@ -140,7 +140,7 @@ pub fn share(roots: &Roots, clip: &Clip) -> Result<bool> {
 
 /// Copies `from` to a hidden partial file beside `to`, then renames it into
 /// place, so a half-copied file is never taken for a preview.
-fn copy_into_place(from: &Path, to: &Path) -> Result<()> {
+pub(crate) fn copy_into_place(from: &Path, to: &Path) -> Result<()> {
     let dir = to.parent().context("no folder")?;
     let partial = dir.join(format!(
         ".{}.partial",

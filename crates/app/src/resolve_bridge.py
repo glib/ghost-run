@@ -26,9 +26,11 @@ Requests:
     {"project", "timeline", "files": [{"path", "frames", "timecode",
     "online"}, ...]}; "online" says whether the file can be opened now.
   {"command": "relink", "project": name, "files": [{"path": old path,
-   "new": path, "proxy": path or null}, ...]}
+   "new": path or null, "proxy": path or null}, ...]}
     Points each media pool item using an old path at its new file
-    (ReplaceClip), links its proxy, and saves the project. Refused when
+    (ReplaceClip), links its proxy, and saves the project; with no "new",
+    only the proxy is linked (the original stays offline here: decision
+    0009). Replies with "relinked" and "proxies" (linked alone). Refused when
     another project is open than the one named.
 
 Replies are {"ok": true, ...} or {"ok": false, "error": code, "message": text}.
@@ -527,7 +529,7 @@ def relink(resolve, request):
     by_old = {}
     for f in request.get("files", []):
         by_old.setdefault(f["path"], f)
-    relinked, notes, seen = 0, [], set()
+    relinked, proxies, notes, seen = 0, 0, [], set()
     for mpi in pool_items(project.GetMediaPool().GetRootFolder()):
         path = mpi.GetClipProperty("File Path")
         wanted_file = by_old.get(path)
@@ -535,7 +537,18 @@ def relink(resolve, request):
             continue
         seen.add(path)
         name = os.path.basename(path)
-        new = wanted_file["new"]
+        new = wanted_file.get("new")
+        proxy = wanted_file.get("proxy")
+        if new is None:
+            # Decision 0009: the original stays where the project says (not
+            # on this machine); only its proxy is linked, to edit on.
+            if not proxy or not os.path.isfile(proxy):
+                notes.append("%s: its proxy isn't here" % name)
+            elif mpi.LinkProxyMedia(proxy):
+                proxies += 1
+            else:
+                notes.append("%s: Resolve didn't take its proxy" % name)
+            continue
         if not os.path.isfile(new):
             notes.append("%s: %s isn't there" % (name, new))
             continue
@@ -543,14 +556,19 @@ def relink(resolve, request):
             notes.append("%s: Resolve wouldn't take %s" % (name, os.path.basename(new)))
             continue
         relinked += 1
-        proxy = wanted_file.get("proxy")
         if proxy and os.path.isfile(proxy) and not mpi.LinkProxyMedia(proxy):
             notes.append("%s: Resolve didn't take its proxy" % name)
     for path in by_old:
         if path not in seen:
             notes.append("%s: not in the media pool" % os.path.basename(path))
     resolve.GetProjectManager().SaveProject()
-    return {"ok": True, "project": project.GetName(), "relinked": relinked, "notes": notes}
+    return {
+        "ok": True,
+        "project": project.GetName(),
+        "relinked": relinked,
+        "proxies": proxies,
+        "notes": notes,
+    }
 
 
 def goto_project(pm, name, depth=0):

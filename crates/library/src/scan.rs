@@ -222,15 +222,15 @@ pub fn place(clip: &mut Clip, roots: &Roots) {
 
 /// The proxy's state after a scan: a recorded proxy that has gone missing is
 /// missing; one that has appeared (made by Resolve, or before the library
-/// existed) is checked before it counts. An original on the NAS has a proxy
-/// only through its local copy.
+/// existed) is checked before it counts. An original on the NAS has its
+/// proxy beside where its local copy goes, with or without the copy
+/// (decision 0009: proxies alone, to edit on a laptop).
 fn proxy_state(clip: &Clip, roots: &Roots) -> ProxyState {
-    let source = match (&clip.local, roots.on_nas(&clip.path)) {
-        (Some(local), _) => local.clone(),
-        (None, true) => return ProxyState::Missing,
-        (None, false) => clip.path.clone(),
+    let Some(path) = proxy::local_path(roots, clip) else {
+        return ProxyState::Missing;
     };
-    let path = proxy::proxy_path(&source);
+    // Checked against the copy if it's here, else the original.
+    let source = clip.local.clone().unwrap_or_else(|| clip.path.clone());
     match (&clip.proxy, &clip.info) {
         (ProxyState::Ready(p), _) if p.exists() && *p == path => clip.proxy.clone(),
         (_, Some(info)) if path.exists() => match proxy::verify(&source, info, &path) {

@@ -106,13 +106,14 @@ fn scans_makes_proxies_and_notices_changes() {
     let again = scan(&folders, &Default::default(), &library, &cancel, |_| {}).unwrap();
     assert_eq!(again.probed, 0);
 
-    // A proxy: half size, same frames, rate, timecode and rotation.
+    // A proxy: about 540 lines (a clip this small keeps its size), same
+    // frames, rate, timecode and rotation.
     let mut last = 0.0;
     let made = proxy::make(&a, &info, &cancel, |f| last = f).unwrap();
     assert_eq!(made, footage.join("Proxy/DJI_20260817075236_0012_D.mov"));
     assert_eq!(last, 1.0);
     let p = library::probe::probe(&made).unwrap();
-    assert_eq!((p.width, p.height), (320, 180));
+    assert_eq!((p.width, p.height), (640, 360));
     assert_eq!(p.codec, "prores");
     proxy::verify(&a, &info, &made).unwrap();
     assert!(

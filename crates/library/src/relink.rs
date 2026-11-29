@@ -167,6 +167,18 @@ impl Step {
             .local_copy(&self.clip.path)
             .unwrap_or_else(|| self.clip.path.clone())
     }
+
+    /// Where the clip's proxy goes on this machine (decision 0009).
+    pub fn proxy(&self, roots: &Roots) -> Option<PathBuf> {
+        crate::proxy::local_path(roots, &self.clip)
+    }
+
+    /// Whether the project names the clip's fixed local path already, so
+    /// Resolve finds it on any machine once it's there: a proxy alone is
+    /// then enough to edit on.
+    pub fn at_fixed_path(&self, roots: &Roots) -> bool {
+        self.old == self.target(roots)
+    }
 }
 
 /// What bringing a project's footage back would do.
@@ -189,17 +201,47 @@ impl Plan {
     pub fn bytes(&self) -> u64 {
         self.to_copy().map(copy_bytes).sum()
     }
+
+    /// The steps a proxy alone can serve: the project names the fixed local
+    /// path, which isn't here (decision 0009).
+    pub fn proxy_steps<'a>(&'a self, roots: &'a Roots) -> impl Iterator<Item = &'a Step> + 'a {
+        self.steps
+            .iter()
+            .filter(move |s| s.copy && s.at_fixed_path(roots))
+    }
+
+    /// About how much room the proxies not here yet take.
+    pub fn proxy_bytes(&self, roots: &Roots) -> u64 {
+        self.proxy_steps(roots)
+            .filter(|s| !s.proxy(roots).is_some_and(|p| p.is_file()))
+            .map(|s| proxy_bytes(&s.clip))
+            .sum()
+    }
+
+    /// Whether every file Resolve can't open has its proxy here already, so
+    /// the project can be edited here as it is.
+    pub fn proxies_ready(&self, roots: &Roots) -> bool {
+        !self.steps.is_empty()
+            && self.steps.iter().all(|s| {
+                s.copy && s.at_fixed_path(roots) && s.proxy(roots).is_some_and(|p| p.is_file())
+            })
+    }
 }
 
 /// About the room a clip's local copy and proxy take: the original's size
-/// (the video is copied as it is) plus a ProRes 422 Proxy at half size.
+/// (the video is copied as it is) plus its proxy.
 pub fn copy_bytes(clip: &Clip) -> u64 {
-    let proxy = clip.info.as_ref().map_or(0.0, |i| {
-        let pixels = f64::from(i.width / 2) * f64::from(i.height / 2);
+    clip.size + proxy_bytes(clip)
+}
+
+/// About the room a clip's proxy takes (ProRes 422 Proxy, about 540 lines).
+pub fn proxy_bytes(clip: &Clip) -> u64 {
+    clip.info.as_ref().map_or(0, |i| {
+        let (w, h) = crate::proxy::proxy_size(i);
+        let pixels = f64::from(w) * f64::from(h);
         // ProRes 422 Proxy runs at about 0.7 bits a pixel.
-        pixels * i.fps() * 0.7 / 8.0 * i.duration_seconds.unwrap_or(0.0)
-    });
-    clip.size + proxy as u64
+        (pixels * i.fps() * 0.7 / 8.0 * i.duration_seconds.unwrap_or(0.0)) as u64
+    })
 }
 
 /// For each file a project uses that can't be opened now: the clip it is
@@ -453,11 +495,25 @@ mod tests {
             plan.missing,
             [("E.MP4".to_owned(), "not in the Library".to_owned())]
         );
-        // A's 1 kB plus a half-size ProRes Proxy for 10 s at 30 fps.
-        assert_eq!(
-            plan.bytes(),
-            1_000 + (1920.0 * 1080.0 * 30.0 * 0.7 / 8.0 * 10.0) as u64
-        );
+        // A's 1 kB plus a 540-line ProRes Proxy for 10 s at 30 fps.
+        let proxy = (960.0 * 540.0 * 30.0 * 0.7 / 8.0 * 10.0) as u64;
+        assert_eq!(plan.bytes(), 1_000 + proxy);
+        // A moved since the project used it: a proxy alone can't serve it.
+        assert_eq!(plan.proxy_steps(&roots).count(), 0);
+
+        // Decision 0009: a project naming A's fixed local path can be
+        // edited on A's proxy alone, once it's here.
+        let fixed = tmp.path().join("edit/2026/2026-06-16/A.MP4.mov");
+        let plan = super::plan(&clips, &roots, &[file(fixed.to_str().unwrap(), None, None)]);
+        assert_eq!(plan.proxy_steps(&roots).count(), 1);
+        assert_eq!(plan.proxy_bytes(&roots), proxy);
+        assert!(!plan.proxies_ready(&roots));
+        let proxy_file = tmp.path().join("edit/2026/2026-06-16/Proxy/A.MP4.mov");
+        assert_eq!(plan.steps[0].proxy(&roots), Some(proxy_file.clone()));
+        std::fs::create_dir_all(proxy_file.parent().unwrap()).unwrap();
+        std::fs::write(&proxy_file, b"proxy").unwrap();
+        assert!(plan.proxies_ready(&roots));
+        assert_eq!(plan.proxy_bytes(&roots), 0);
 
         let offline = Roots {
             nas_online: false,

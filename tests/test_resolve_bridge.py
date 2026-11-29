@@ -548,6 +548,21 @@ class RelinkTests(unittest.TestCase):
         ])
         self.assertEqual(self.resolve.saved, 1)
 
+    def test_links_only_the_proxy_when_the_original_stays_offline(self):
+        # Decision 0009: a laptop edits on proxies; the project keeps naming
+        # the original's fixed local path.
+        old = self.gone.path
+        reply = self.run_bridge(command="relink", project="Ridge laps", files=[
+            {"path": old, "new": None, "proxy": str(self.proxy)},
+            {"path": self.unused.path, "new": None, "proxy": "/nowhere/Proxy/unused.mov"},
+        ])
+        self.assertTrue(reply["ok"], reply)
+        self.assertEqual((reply["relinked"], reply["proxies"]), (0, 1))
+        self.assertEqual(self.gone.path, old)
+        self.assertEqual(self.gone.proxy, str(self.proxy))
+        self.assertEqual(reply["notes"], ["unused.MP4: its proxy isn't here"])
+        self.assertEqual(self.resolve.saved, 1)
+
     def test_another_project_open_is_refused(self):
         reply = self.run_bridge(command="relink", project="Whistler", files=[])
         self.assertEqual(reply["error"], "other_project")

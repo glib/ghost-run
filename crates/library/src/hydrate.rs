@@ -1,10 +1,12 @@
 //! Local copies of NAS clips (decision 0005): **hydrate** pulls an original
 //! down as an editing copy (the video stream as it is, the audio as 24-bit
 //! PCM, which Resolve on Linux needs, in a MOV) at its fixed local path
-//! ([`Roots::local_copy`]); its proxy is then made beside it. **Dehydrate**
-//! removes the copy and its proxy again, only while the original is on the
-//! NAS, so nothing removed can't be made again. Rendered overlays are kept:
-//! they take a while to render and don't depend on the copy.
+//! ([`Roots::local_copy`]); its proxy is then fetched from the NAS or made
+//! beside it. [`proxies_here`] brings only the proxies (decision 0009: to
+//! edit on a laptop without the originals). **Dehydrate** removes the copy
+//! and its proxy again, only while the original is on the NAS, so nothing
+//! removed can't be made again. Rendered overlays are kept: they take a while
+//! to render and don't depend on the copy.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -79,13 +81,18 @@ pub fn hydrate(
     Ok(target)
 }
 
-/// Removes `clip`'s local copy and its proxy, once the original is checked to
-/// be on the NAS now (mounted, there, the size catalogued). Returns the bytes
-/// freed.
+/// Removes `clip`'s local copy and its proxy (or the proxy alone), once the
+/// original is checked to be on the NAS now (mounted, there, the size
+/// catalogued). The proxy is put on the NAS first if it isn't there yet.
+/// Returns the bytes freed.
 pub fn dehydrate(clip: &Clip, roots: &Roots) -> Result<u64> {
-    let Some(local) = roots.local_copy(&clip.path).filter(|p| p.is_file()) else {
+    let Some(local) = roots.local_copy(&clip.path) else {
         return Ok(0);
     };
+    let proxy = proxy::proxy_path(&local);
+    if !local.is_file() && !proxy.is_file() {
+        return Ok(0);
+    }
     ensure!(
         roots.nas_online,
         "the NAS isn't mounted: local copies are only removed while the original can be checked"
@@ -98,8 +105,10 @@ pub fn dehydrate(clip: &Clip, roots: &Roots) -> Result<u64> {
         on_nas.len(),
         clip.size
     );
+    // Best effort: one made here is then on the NAS for other machines.
+    let _ = proxy::share(roots, clip);
     let mut freed = 0;
-    for file in [proxy::proxy_path(&local), local] {
+    for file in [proxy, local] {
         if let Ok(meta) = std::fs::metadata(&file) {
             std::fs::remove_file(&file).with_context(|| format!("removing {}", file.display()))?;
             freed += meta.len();
@@ -165,6 +174,8 @@ pub fn remove_local_copies(library: &crate::Library, clips: &[Clip], roots: &Roo
 #[derive(Debug, Default)]
 pub struct Copied {
     pub copied: usize,
+    /// Only proxies were brought ([`proxies_here`]).
+    pub proxies: bool,
     /// Each clip not copied, and why.
     pub failed: Vec<String>,
     /// Stopped before the end.
@@ -173,11 +184,19 @@ pub struct Copied {
 
 impl Copied {
     pub fn text(&self) -> String {
-        let mut text = format!(
-            "Copied {} {} here to edit.",
-            self.copied,
-            if self.copied == 1 { "clip" } else { "clips" }
-        );
+        let mut text = if self.proxies {
+            format!(
+                "Brought {} {} here to edit on.",
+                self.copied,
+                if self.copied == 1 { "proxy" } else { "proxies" }
+            )
+        } else {
+            format!(
+                "Copied {} {} here to edit.",
+                self.copied,
+                if self.copied == 1 { "clip" } else { "clips" }
+            )
+        };
         if let Some(first) = self.failed.first() {
             text.push_str(&format!(" {} failed: {first}", self.failed.len()));
         }
@@ -215,12 +234,8 @@ pub fn copy_here(
         let result = hydrate(clip, roots, cancel, |f| {
             step("Copying from the NAS:", f * 0.5)
         })
-        .and_then(|local| {
-            if proxy::proxy_path(&local).is_file() {
-                return Ok(());
-            }
-            let info = clip.info.as_ref().context("the clip couldn't be read")?;
-            proxy::make(&local, info, cancel, |f| {
+        .and_then(|_| {
+            proxy::ensure(roots, clip, 0, cancel, |f| {
                 step("Making the proxy of", 0.5 + f * 0.5)
             })
             .map(|_| ())
@@ -240,6 +255,50 @@ pub fn copy_here(
     out
 }
 
+/// Brings each clip's proxy here without its local copy (decision 0009): the
+/// NAS's, else one made now from the original and shared. Each goes where a
+/// local copy's proxy goes, so Resolve finds it whichever machine made the
+/// project. Saves where each is in the catalog; `status` as [`copy_here`].
+pub fn proxies_here(
+    library: &crate::Library,
+    clips: &[Clip],
+    roots: &Roots,
+    cancel: &Cancel,
+    mut status: impl FnMut(String, f64),
+) -> Copied {
+    use std::sync::atomic::Ordering;
+    let total = clips.len();
+    let mut out = Copied {
+        proxies: true,
+        ..Copied::default()
+    };
+    for (i, clip) in clips.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            out.stopped = true;
+            break;
+        }
+        let name = clip.name();
+        let result = proxy::ensure(roots, clip, 0, cancel, |f| {
+            status(
+                format!("Bringing the proxy of {name} ({} of {total})", i + 1),
+                (i as f64 + f) / total as f64,
+            )
+        });
+        let mut updated = clip.clone();
+        crate::scan::place(&mut updated, roots);
+        let _ = library.upsert(&updated);
+        match result {
+            Ok(_) => out.copied += 1,
+            Err(_) if cancel.load(Ordering::Relaxed) => {
+                out.stopped = true;
+                break;
+            }
+            Err(e) => out.failed.push(format!("{name}: {e:#}")),
+        }
+    }
+    out
+}
+
 /// What [`settle`] did with a newly imported clip's local copy.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Settled {
@@ -249,9 +308,10 @@ pub enum Settled {
     Removed(u64),
 }
 
-/// After an import (decision 0005): makes the catalog's preview of a clip
-/// just verified on the NAS from its local copy, while that's still here,
-/// then either keeps the copy (making its proxy) or removes it.
+/// After an import (decision 0005): makes the catalog's preview and the proxy
+/// of a clip just verified on the NAS from its local copy, while that's
+/// still here, and puts both on the NAS (decision 0009: so a laptop can edit
+/// on the proxy), then either keeps the copy or removes it with its proxy.
 /// `progress` gets the step ("preview", "proxy") and 0.0–1.0.
 pub fn settle(
     clip: &Clip,
@@ -260,30 +320,32 @@ pub fn settle(
     cancel: &Cancel,
     mut progress: impl FnMut(&str, f64),
 ) -> Result<Settled> {
-    let info = clip.info.as_ref().context("the clip couldn't be read")?;
-    let local = clip
-        .local
+    clip.info.as_ref().context("the clip couldn't be read")?;
+    clip.local
         .as_deref()
         .context("the clip has no local copy")?;
     crate::preview::ensure(roots, clip, 0, cancel, |f| progress("preview", f))
         .context("making its preview")?;
+    proxy::ensure(roots, clip, 0, cancel, |f| progress("proxy", f)).context("making its proxy")?;
+    // One made before (by the import, or by Resolve) goes up too.
+    let _ = proxy::share(roots, clip);
     if keep {
-        if !proxy::proxy_path(local).is_file() {
-            proxy::make(local, info, cancel, |f| progress("proxy", f))
-                .context("making its proxy")?;
-        }
         return Ok(Settled::Kept);
     }
     Ok(Settled::Removed(dehydrate(clip, roots)?))
 }
 
-/// The bytes the local copies of NAS clips take, proxies included.
+/// The bytes the local copies of NAS clips take, proxies included (and
+/// proxies here without their copies).
 pub fn local_bytes<'a>(clips: impl IntoIterator<Item = &'a Clip>, roots: &Roots) -> u64 {
     clips
         .into_iter()
         .filter(|c| roots.on_nas(&c.path))
-        .filter_map(|c| c.local.as_deref())
-        .flat_map(|local| [local.to_path_buf(), proxy::proxy_path(local)])
+        .filter_map(|c| roots.local_copy(&c.path))
+        .flat_map(|local| {
+            let proxy = proxy::proxy_path(&local);
+            [local, proxy]
+        })
         .filter_map(|f| std::fs::metadata(f).ok())
         .map(|m| m.len())
         .sum()
@@ -363,5 +425,88 @@ mod tests {
         assert!(matches!(removed, Settled::Removed(n) if n > 0));
         assert!(!local.exists() && !proxy::proxy_path(&local).exists());
         assert!(preview.is_file() && original.exists());
+    }
+    #[test]
+    fn a_laptop_edits_on_proxies_alone_from_the_nas() {
+        let tmp = tempfile::tempdir().unwrap();
+        let machine = |local: &str| Roots {
+            nas: Some(tmp.path().join("nas")),
+            nas_online: true,
+            local: Some(tmp.path().join(local)),
+            catalog: tmp.path().join(format!("{local}-catalog")),
+            other_locals: Vec::new(),
+        };
+        let (desktop, laptop) = (machine("desktop"), machine("laptop"));
+        let original = tmp
+            .path()
+            .join("nas/2026/2026-11-24/DJI_20261124093012_0001_D.MP4");
+        std::fs::create_dir_all(original.parent().unwrap()).unwrap();
+        let ok = Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-f", "lavfi", "-i"])
+            .arg("testsrc2=size=1280x720:rate=30:duration=1")
+            .args(["-f", "lavfi", "-i", "sine=duration=1"])
+            .args(["-c:v", "libx264", "-c:a", "aac", "-shortest"])
+            .arg(&original)
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        let mut clip = Clip {
+            path: original.clone(),
+            size: std::fs::metadata(&original).unwrap().len(),
+            info: Some(probe::probe(&original).unwrap()),
+            ..Clip::default()
+        };
+        let shared =
+            proxy::shared_path(&proxy::shared_dir(&desktop).unwrap(), &clip.path, clip.size);
+
+        // The desktop imports it: its proxy is made, put on the NAS, and
+        // removed here with the copy.
+        clip.local = Some(hydrate(&clip, &desktop, &Cancel::default(), |_| {}).unwrap());
+        settle(&clip, &desktop, false, &Cancel::default(), |_, _| {}).unwrap();
+        assert!(shared.is_file());
+        let small = probe::probe(&shared).unwrap();
+        assert_eq!((small.width, small.height), (960, 540));
+        assert!(small.has_audio);
+        assert!(!proxy::local_path(&desktop, &clip).unwrap().exists());
+        clip.local = None;
+
+        // The laptop brings only the proxy, where a local copy's goes.
+        let library = crate::Library::open(&tmp.path().join("laptop.sqlite3")).unwrap();
+        library.upsert(&clip).unwrap();
+        let brought = proxies_here(
+            &library,
+            &[clip.clone()],
+            &laptop,
+            &Cancel::default(),
+            |_, _| {},
+        );
+        assert_eq!(
+            (brought.copied, brought.failed.len()),
+            (1, 0),
+            "{brought:?}"
+        );
+        let here = tmp
+            .path()
+            .join("laptop/2026/2026-11-24/Proxy/DJI_20261124093012_0001_D.MP4.mov");
+        assert!(here.is_file());
+        assert!(!laptop.local_copy(&clip.path).unwrap().exists());
+        let mut seen = clip.clone();
+        crate::scan::place(&mut seen, &laptop);
+        assert_eq!(seen.proxy, crate::store::ProxyState::Ready(here.clone()));
+        assert_eq!(seen.local, None);
+        assert!(local_bytes([&seen], &laptop) > 0);
+
+        // Removing it frees the proxy here; the NAS keeps its own.
+        assert!(dehydrate(&seen, &laptop).unwrap() > 0);
+        assert!(!here.exists() && shared.is_file());
+
+        // A clip with no proxy anywhere gets one made from the original,
+        // straight onto the NAS (the background pass).
+        std::fs::remove_file(&shared).unwrap();
+        let made = proxy::make_shared(&desktop, &clip, 0, &Cancel::default(), |_| {}).unwrap();
+        assert_eq!(made, shared);
+        assert!(!proxy::local_path(&desktop, &clip).unwrap().exists());
+        let (path, got) = proxy::ensure(&laptop, &clip, 0, &Cancel::default(), |_| {}).unwrap();
+        assert_eq!((path, got), (here, crate::preview::Got::Fetched));
     }
 }
