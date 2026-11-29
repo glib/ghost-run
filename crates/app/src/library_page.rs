@@ -184,6 +184,15 @@ struct Page {
     window: adw::ApplicationWindow,
     state: Rc<RefCell<State>>,
     store: gio::ListStore,
+    /// The table's rows: the store sorted by the clicked column, with the
+    /// selection (Ctrl/Shift-click, drag, Ctrl+A) kept the same as the
+    /// ticks in `State::selected`.
+    rows: gtk::MultiSelection,
+    /// Ticks or unticks every clip shown.
+    tick_all: gtk::CheckButton,
+    /// Set while the selection or the tick-all box is set from the state,
+    /// so that isn't taken as a click.
+    syncing: Rc<std::cell::Cell<bool>>,
     tx: mpsc::Sender<Command>,
     cancel: Cancel,
     banner: gtk::Box,
@@ -288,6 +297,10 @@ fn library_view(shared: &Shared) -> (gtk::Widget, gtk::Widget) {
     content.append(&banner);
 
     let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let tick_all = gtk::CheckButton::new();
+    tick_all.set_tooltip_text(Some("Tick every clip shown (Ctrl+A in the table)"));
+    tick_all.update_property(&[gtk::accessible::Property::Label("Tick every clip shown")]);
+    tick_all.set_margin_start(6);
     let counts = label("", "heading");
     counts.set_hexpand(true);
     counts.set_wrap(true);
@@ -299,6 +312,7 @@ fn library_view(shared: &Shared) -> (gtk::Widget, gtk::Widget) {
     time.set_tooltip_text(Some(
         "Place the markers on the ticked clip (or double-click a clip)",
     ));
+    toolbar.append(&tick_all);
     toolbar.append(&counts);
     toolbar.append(&filter);
     toolbar.append(&proxies);
@@ -421,6 +435,8 @@ fn library_view(shared: &Shared) -> (gtk::Widget, gtk::Widget) {
     course_panel.append(&course_buttons);
 
     let store = gio::ListStore::new::<glib::BoxedAnyObject>();
+    let sorted = gtk::SortListModel::new(Some(store.clone()), None::<gtk::Sorter>);
+    let rows = gtk::MultiSelection::new(Some(sorted));
     let footer = gtk::Box::new(gtk::Orientation::Vertical, 8);
     footer.add_css_class("footer");
     let footer_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -470,6 +486,9 @@ fn library_view(shared: &Shared) -> (gtk::Widget, gtk::Widget) {
             strava_hints: HashMap::new(),
         })),
         store: store.clone(),
+        rows: rows.clone(),
+        tick_all: tick_all.clone(),
+        syncing: Rc::default(),
         tx,
         cancel,
         banner,
@@ -508,6 +527,42 @@ fn library_view(shared: &Shared) -> (gtk::Widget, gtk::Widget) {
     }
 
     let table = table(&page);
+    // A click, Ctrl/Shift-click, drag or Ctrl+A in the table ticks and
+    // unticks clips.
+    let p = page.clone();
+    rows.connect_selection_changed(move |rows, position, n| {
+        if p.syncing.get() {
+            return;
+        }
+        let mut s = p.state.borrow_mut();
+        for i in position..position + n {
+            let Some(object) = rows.item(i).and_downcast::<glib::BoxedAnyObject>() else {
+                continue;
+            };
+            let path = object.borrow::<Clip>().path.clone();
+            if rows.is_selected(i) {
+                s.selected.insert(path);
+            } else {
+                s.selected.remove(&path);
+            }
+        }
+        drop(s);
+        refresh_controls(&p);
+    });
+    // New rows, or the same ones sorted again: select the ticked ones.
+    let p = page.clone();
+    rows.connect_items_changed(move |_, _, _, _| sync_selection(&p));
+    let p = page.clone();
+    tick_all.connect_toggled(move |check| {
+        if p.syncing.get() {
+            return;
+        }
+        if check.is_active() {
+            p.rows.select_all();
+        } else {
+            p.rows.unselect_all();
+        }
+    });
     let scroller = gtk::ScrolledWindow::builder()
         .vexpand(true)
         .child(&table)
@@ -1655,6 +1710,13 @@ fn refresh_controls(p: &Page) {
         "Make proxies for the ticked clips"
     }));
     p.stop.set_visible(s.busy);
+    let shown = p.rows.n_items() as usize;
+    let ticked = s.selected.len();
+    p.syncing.set(true);
+    p.tick_all.set_active(shown > 0 && ticked >= shown);
+    p.tick_all.set_inconsistent(ticked > 0 && ticked < shown);
+    p.syncing.set(false);
+    p.tick_all.set_sensitive(shown > 0);
     let with_proxy = s
         .clips
         .iter()
@@ -1679,6 +1741,15 @@ fn refill(p: &Page) {
         .map(|c| glib::BoxedAnyObject::new(c.clone()))
         .collect();
     drop(s);
+    // Only what's shown stays ticked, so nothing hidden is acted on.
+    let shown: HashSet<PathBuf> = rows
+        .iter()
+        .map(|o| o.borrow::<Clip>().path.clone())
+        .collect();
+    p.state
+        .borrow_mut()
+        .selected
+        .retain(|path| shown.contains(path));
     p.store.remove_all();
     p.store.extend_from_slice(&rows);
     refresh_controls(p);
@@ -1699,13 +1770,13 @@ const COLUMNS: &[(&str, i32, usize)] = &[
 ];
 
 fn table(p: &Page) -> gtk::ColumnView {
-    let selection = gtk::NoSelection::new(Some(p.store.clone()));
-    let view = gtk::ColumnView::new(Some(selection));
+    let view = gtk::ColumnView::new(Some(p.rows.clone()));
     view.add_css_class("footage-table");
+    view.set_enable_rubberband(true);
     let page = p.clone();
     view.connect_activate(move |_, position| {
         let clip = page
-            .store
+            .rows
             .item(position)
             .and_downcast::<glib::BoxedAnyObject>()
             .map(|o| o.borrow::<Clip>().path.clone());
@@ -1762,22 +1833,32 @@ fn table(p: &Page) -> gtk::ColumnView {
                 names.append(&file);
                 row.append(&names);
                 li.set_child(Some(&row));
+                // The box shows whether the row is selected; ticking it adds
+                // to the selection (or takes the row out) without a modifier.
+                li.bind_property("selected", &check, "active")
+                    .sync_create()
+                    .build();
+                // Claiming the box's click keeps it from the row, which would
+                // take it as a plain click and select only itself; the box
+                // still toggles.
+                let click = gtk::GestureClick::new();
+                click.set_propagation_phase(gtk::PropagationPhase::Capture);
+                click.connect_pressed(|click, _, _, _| {
+                    click.set_state(gtk::EventSequenceState::Claimed);
+                });
+                check.add_controller(click);
                 let weak = li.downgrade();
                 let page = page.clone();
                 check.connect_toggled(move |check| {
                     let Some(li) = weak.upgrade() else { return };
-                    let Some(object) = li.item().and_downcast::<glib::BoxedAnyObject>() else {
+                    if li.item().is_none() || check.is_active() == li.is_selected() {
                         return;
-                    };
-                    let path = object.borrow::<Clip>().path.clone();
-                    let mut s = page.state.borrow_mut();
-                    if check.is_active() {
-                        s.selected.insert(path);
-                    } else {
-                        s.selected.remove(&path);
                     }
-                    drop(s);
-                    refresh_controls(&page);
+                    if check.is_active() {
+                        page.rows.select_item(li.position(), false);
+                    } else {
+                        page.rows.unselect_item(li.position());
+                    }
                 });
             } else {
                 li.set_child(Some(&text));
@@ -1799,10 +1880,8 @@ fn table(p: &Page) -> gtk::ColumnView {
                 Some(Backup::Missing { .. }) => Some("error"),
                 None => None,
             };
-            let ticked = s.selected.contains(&clip.path);
             let thumb = s.thumbs.get(&clip.path).cloned();
             let ask_thumb = index == 0 && thumb.is_none() && !s.thumbs_asked.contains(&clip.path);
-            // Let go first: ticking the box below runs its handler, which changes the state.
             drop(s);
             let label = if index == 0 {
                 let row = li.child().and_downcast::<gtk::Box>().unwrap();
@@ -1810,7 +1889,6 @@ fn table(p: &Page) -> gtk::ColumnView {
                     .first_child()
                     .and_downcast::<gtk::CheckButton>()
                     .unwrap();
-                check.set_active(ticked);
                 check.update_property(&[gtk::accessible::Property::Label(&format!(
                     "Select {}",
                     clip.name()
@@ -1864,9 +1942,82 @@ fn table(p: &Page) -> gtk::ColumnView {
         column.set_fixed_width(width);
         column.set_resizable(true);
         column.set_expand(index == 0);
+        let page = p.clone();
+        let sorter = gtk::CustomSorter::new(move |a, b| {
+            let (Some(a), Some(b)) = (
+                a.downcast_ref::<glib::BoxedAnyObject>(),
+                b.downcast_ref::<glib::BoxedAnyObject>(),
+            ) else {
+                return gtk::Ordering::Equal;
+            };
+            let Ok(s) = page.state.try_borrow() else {
+                return gtk::Ordering::Equal;
+            };
+            compare(&s, &a.borrow::<Clip>(), &b.borrow::<Clip>(), index).into()
+        });
+        column.set_sorter(Some(&sorter));
         view.append_column(&column);
+        // Newest first, as the Library lists them.
+        if index == 1 {
+            view.sort_by_column(Some(&column), gtk::SortType::Descending);
+        }
+    }
+    if let Some(sorted) = p.rows.model().and_downcast::<gtk::SortListModel>() {
+        sorted.set_sorter(view.sorter().as_ref());
     }
     view
+}
+
+/// Selects the ticked rows (after the rows change), and only those.
+fn sync_selection(p: &Page) {
+    let Ok(s) = p.state.try_borrow() else { return };
+    let n = p.rows.n_items();
+    let ticked = gtk::Bitset::new_empty();
+    for i in 0..n {
+        if let Some(object) = p.rows.item(i).and_downcast::<glib::BoxedAnyObject>()
+            && s.selected.contains(&object.borrow::<Clip>().path)
+        {
+            ticked.add(i);
+        }
+    }
+    drop(s);
+    p.syncing.set(true);
+    p.rows.set_selection(&ticked, &gtk::Bitset::new_range(0, n));
+    p.syncing.set(false);
+}
+
+/// How column `index` orders two clips: by what it shows, numbers as
+/// numbers, empty cells last, then by path so the order is stable.
+fn compare(s: &State, a: &Clip, b: &Clip, index: usize) -> std::cmp::Ordering {
+    let length = |c: &Clip| c.info.as_ref().and_then(|i| i.duration_seconds);
+    let pixels = |c: &Clip| {
+        c.info
+            .as_ref()
+            .map(|i| f64::from(i.width * i.height) * 1000.0 + i.fps())
+    };
+    let lap = |c: &Clip| s.runs.get(&run_key(&c.path)).and_then(|r| r.lap);
+    match index {
+        0 => text_order(&a.name(), &b.name()),
+        1 => a.recorded.cmp(&b.recorded),
+        2 => number_order(length(a), length(b)),
+        3 => number_order(pixels(a), pixels(b)),
+        6 => number_order(lap(a), lap(b)),
+        _ => text_order(&cell(s, a, index).0, &cell(s, b, index).0),
+    }
+    .then_with(|| a.path.cmp(&b.path))
+}
+
+/// Text ignoring case, with empty text after the rest.
+fn text_order(a: &str, b: &str) -> std::cmp::Ordering {
+    (a.is_empty(), a.to_lowercase()).cmp(&(b.is_empty(), b.to_lowercase()))
+}
+
+/// Numbers, with none after the rest.
+fn number_order(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {
+    match (a, b) {
+        (Some(a), Some(b)) => a.total_cmp(&b),
+        (a, b) => a.is_none().cmp(&b.is_none()),
+    }
 }
 
 /// A cell's text and tooltip.
@@ -3213,6 +3364,17 @@ mod tests {
         assert_eq!(ticked_text(3, 3), "3 clips ticked · all timed");
         assert_eq!(ticked_text(3, 2), "3 clips ticked · 2 timed");
         assert_eq!(ticked_text(2, 0), "2 clips ticked · not timed yet");
+    }
+
+    #[test]
+    fn columns_sort_empty_cells_last() {
+        use std::cmp::Ordering::*;
+        assert_eq!(text_order("a", "B"), Less);
+        assert_eq!(text_order("", "a"), Greater);
+        assert_eq!(text_order("Ready", "None"), Greater);
+        assert_eq!(number_order(Some(9.0), Some(10.0)), Less);
+        assert_eq!(number_order(None, Some(1.0)), Greater);
+        assert_eq!(number_order(None, None), Equal);
     }
 
     #[test]
