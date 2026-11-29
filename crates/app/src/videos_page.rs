@@ -130,6 +130,7 @@ struct Page {
     note: gtk::Label,
     /// The sidebar's Projects switch.
     show_projects: gtk::ToggleButton,
+    show_videos: gtk::ToggleButton,
     replies: mpsc::Sender<Reply>,
     /// Set while the list is refilled, so its selection isn't taken as a click.
     filling: Rc<std::cell::Cell<bool>>,
@@ -182,12 +183,13 @@ pub fn page(shared: &Shared) -> gtk::Widget {
     switch.set_halign(gtk::Align::Center);
     let show_videos = gtk::ToggleButton::with_label("Videos");
     show_videos.set_tooltip_text(Some("Your videos"));
-    show_videos.set_active(true);
     let show_projects = gtk::ToggleButton::with_label("Projects");
     show_projects.set_tooltip_text(Some(
         "Resolve's projects and their timelines, read from Resolve's database",
     ));
     show_projects.set_group(Some(&show_videos));
+    // Resolve's projects first: every timeline is there, videos among them.
+    show_projects.set_active(true);
     switch.append(&show_videos);
     switch.append(&show_projects);
     side.append(&switch);
@@ -251,7 +253,10 @@ pub fn page(shared: &Shared) -> gtk::Widget {
     let (replies, rx) = mpsc::channel();
     let page = Page {
         shared: shared.clone(),
-        state: Rc::default(),
+        state: Rc::new(RefCell::new(State {
+            projects_view: true,
+            ..State::default()
+        })),
         list: list.clone(),
         stack,
         detail,
@@ -261,6 +266,7 @@ pub fn page(shared: &Shared) -> gtk::Widget {
         bring: bring.clone(),
         note,
         show_projects: show_projects.clone(),
+        show_videos: show_videos.clone(),
         replies,
         filling: Rc::default(),
     };
@@ -323,6 +329,8 @@ pub fn page(shared: &Shared) -> gtk::Widget {
                 s.selected = Some(id);
                 s.picked = None;
                 drop(s);
+                // A video may have no timeline yet: show it among the videos.
+                p.show_videos.set_active(true);
                 load(&p);
             }
         }
@@ -1093,9 +1101,13 @@ fn handle(p: &Page, reply: Reply) {
             Ok(Some(loaded)) => {
                 updated = loaded.updated;
                 s.resolve_note.clear();
-                // With no videos yet, show Resolve's projects and the newest
-                // rather than an empty page.
-                if s.selected.is_none() && s.picked.is_none() {
+                // On the first read, showing Resolve's projects (the default)
+                // or with no videos yet: open the newest project rather than
+                // an empty page. Later reads keep what was picked.
+                if s.resolve.is_none()
+                    && (s.projects_view || s.selected.is_none())
+                    && s.picked.is_none()
+                {
                     s.picked = loaded
                         .rows
                         .first()
@@ -1108,9 +1120,14 @@ fn handle(p: &Page, reply: Reply) {
             // Keep what was read last; say why it isn't fresh.
             Err(e) => s.resolve_note = e,
         }
+        // Nothing of Resolve's to show (not set up, or never read): the
+        // videos instead of an empty list.
+        let nothing = s.projects_view && s.resolve.is_none();
         drop(s);
         if projects {
             p.show_projects.set_active(true);
+        } else if nothing {
+            p.show_videos.set_active(true);
         }
         if updated > 0 {
             // Usage read from the timelines: the Library's views too.
