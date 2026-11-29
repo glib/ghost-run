@@ -1,7 +1,16 @@
-//! Proxies: a half-resolution ProRes 422 Proxy copy of each clip, in a `Proxy`
-//! folder beside it (`clips/Proxy/<name>.mov`), where Resolve looks for proxy
-//! media. Every frame is a key frame, so the frame viewer can jump anywhere at
-//! once, and auto-markers can read it instead of decoding 4K HEVC.
+//! Proxies: a ProRes 422 Proxy copy of each clip about 540 lines tall (the
+//! previews' size), in a `Proxy` folder beside it (`clips/Proxy/<name>.mov`),
+//! where Resolve looks for proxy media. Every frame is a key frame, so the
+//! frame viewer can jump anywhere at once, and auto-markers can read it
+//! instead of decoding 4K HEVC. Proxies made before decision 0009 are half
+//! the clip's size; they still count.
+//!
+//! Decision 0009: a NAS clip's proxy goes beside where its local copy goes
+//! ([`local_path`]), whether or not the copy is here, so a laptop can edit on
+//! proxies alone: Resolve names the same paths on every machine. Proxies are
+//! also kept on the NAS, in `<footage root>/.ghost-run/proxies/`, named by
+//! the original's name and size like previews, so each is made once
+//! ([`ensure`]: this machine's, else the NAS's, else made and shared).
 //!
 //! A proxy must be the clip frame for frame: the same frame count, frame rate
 //! and timecode, and the same rotation flag (frames are not turned upright;
@@ -18,7 +27,10 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail, ensure};
 
+use crate::footage::Roots;
+use crate::preview::{Got, copy_into_place};
 use crate::probe::{self, MediaInfo};
+use crate::store::Clip;
 use crate::{Cancel, cancelled};
 
 pub const FOLDER: &str = "Proxy";
@@ -35,8 +47,14 @@ pub fn proxy_path(clip: &Path) -> PathBuf {
         .join(format!("{stem}.mov"))
 }
 
-/// Half the clip's size, rounded down to even numbers.
+/// About 540 lines of the stored frame (the previews' size), or the clip's
+/// own size if that's smaller; even numbers.
 pub fn proxy_size(info: &MediaInfo) -> (u32, u32) {
+    crate::preview::preview_size(info)
+}
+
+/// The size proxies were before decision 0009: half the clip's.
+fn old_size(info: &MediaInfo) -> (u32, u32) {
     (info.width / 4 * 2, info.height / 4 * 2)
 }
 
@@ -44,7 +62,7 @@ pub fn proxy_size(info: &MediaInfo) -> (u32, u32) {
 pub fn verify(clip_path: &Path, clip: &MediaInfo, proxy: &Path) -> Result<()> {
     let p = probe::probe(proxy)?;
     ensure!(
-        (p.width, p.height) == proxy_size(clip),
+        (p.width, p.height) == proxy_size(clip) || (p.width, p.height) == old_size(clip),
         "proxy is {}x{}, expected {}x{}",
         p.width,
         p.height,
@@ -152,9 +170,28 @@ pub fn make_with(
     clip: &MediaInfo,
     threads: usize,
     cancel: &Cancel,
+    progress: impl FnMut(f64),
+) -> Result<PathBuf> {
+    make_to(
+        clip_path,
+        clip,
+        &proxy_path(clip_path),
+        threads,
+        cancel,
+        progress,
+    )
+}
+
+/// [`make_with`], reading `clip_path` and writing the proxy to `out`.
+pub fn make_to(
+    clip_path: &Path,
+    clip: &MediaInfo,
+    out: &Path,
+    threads: usize,
+    cancel: &Cancel,
     mut progress: impl FnMut(f64),
 ) -> Result<PathBuf> {
-    let out = proxy_path(clip_path);
+    let out = out.to_path_buf();
     let dir = out.parent().expect("proxy path has a folder");
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     let partial = dir.join(format!(
@@ -215,6 +252,133 @@ pub fn make_with(
     std::fs::rename(&partial, &out).with_context(|| format!("writing {}", out.display()))?;
     progress(1.0);
     Ok(out)
+}
+
+/// Where this machine keeps the clip's proxy: for an original on the NAS,
+/// beside where its local copy goes (whether or not the copy is here), else
+/// beside the clip. `None` for a NAS clip when there's no local folder.
+pub fn local_path(roots: &Roots, clip: &Clip) -> Option<PathBuf> {
+    if roots.on_nas(&clip.path) {
+        roots.local_copy(&clip.path).map(|copy| proxy_path(&copy))
+    } else {
+        Some(proxy_path(&clip.path))
+    }
+}
+
+/// Where proxies are kept on the NAS, for every machine.
+pub fn shared_dir(roots: &Roots) -> Option<PathBuf> {
+    roots
+        .nas
+        .as_ref()
+        .map(|nas| nas.join(".ghost-run").join("proxies"))
+}
+
+/// The NAS's proxy of the clip (its original's path and size) in `dir`.
+pub fn shared_path(dir: &Path, clip: &Path, size: u64) -> PathBuf {
+    let name = clip.file_name().unwrap_or_default().to_string_lossy();
+    dir.join(format!("{name}.{size}.mov"))
+}
+
+/// The NAS's proxy of a NAS clip, if the NAS is mounted and has one.
+pub fn on_nas(roots: &Roots, clip: &Clip) -> Option<PathBuf> {
+    shared_dir(roots)
+        .filter(|_| roots.nas_online && roots.on_nas(&clip.path))
+        .map(|dir| shared_path(&dir, &clip.path, clip.size))
+        .filter(|p| p.is_file())
+}
+
+/// Whether `proxy` is the size proxies are made now, not an older
+/// half-size one (only those go on the NAS: they're what a laptop wants).
+fn is_small(clip: &MediaInfo, proxy: &Path) -> bool {
+    probe::probe(proxy).is_ok_and(|p| (p.width, p.height) == proxy_size(clip))
+}
+
+/// Puts this machine's proxy of a NAS clip on the NAS if it isn't there yet
+/// (and is the small size); whether it copied one.
+pub fn share(roots: &Roots, clip: &Clip) -> Result<bool> {
+    let (Some(dir), Some(local), Some(info)) = (
+        shared_dir(roots).filter(|_| roots.nas_online && roots.on_nas(&clip.path)),
+        local_path(roots, clip).filter(|p| p.is_file()),
+        clip.info.as_ref(),
+    ) else {
+        return Ok(false);
+    };
+    let shared = shared_path(&dir, &clip.path, clip.size);
+    if shared.is_file() || !is_small(info, &local) {
+        return Ok(false);
+    }
+    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    copy_into_place(&local, &shared)?;
+    Ok(true)
+}
+
+/// The clip's proxy on this machine (at [`local_path`]): the one it has,
+/// else a copy of the NAS's, else one made now from the local copy (or the
+/// original), which is then put on the NAS for other machines.
+pub fn ensure(
+    roots: &Roots,
+    clip: &Clip,
+    threads: usize,
+    cancel: &Cancel,
+    progress: impl FnMut(f64),
+) -> Result<(PathBuf, Got)> {
+    let info = clip.info.as_ref().context("the clip couldn't be read")?;
+    let local = local_path(roots, clip)
+        .context("a NAS clip's proxy goes in the local folder, and none is set")?;
+    if local.is_file() {
+        return Ok((local, Got::Here));
+    }
+    if let Some(shared) = on_nas(roots, clip) {
+        let dir = local.parent().context("no folder")?;
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+        copy_into_place(&shared, &local)?;
+        return Ok((local, Got::Fetched));
+    }
+    let source = match roots.local_copy(&clip.path).filter(|c| c.is_file()) {
+        Some(copy) => copy,
+        None => {
+            ensure!(
+                !roots.on_nas(&clip.path) || roots.nas_online,
+                "the NAS isn't mounted, so {}'s proxy can't be made",
+                clip.name()
+            );
+            clip.path.clone()
+        }
+    };
+    let made = make_to(&source, info, &local, threads, cancel, progress)?;
+    // Best effort: a machine that can't write to the share still has its own.
+    let _ = share(roots, clip);
+    Ok((made, Got::Made))
+}
+
+/// Makes the NAS's proxy of a NAS clip straight onto the NAS (from its
+/// local copy if it has one, else the original), leaving none on this
+/// machine: the background pass on a machine with room to spare, so a
+/// laptop finds every clip's proxy there. Returns its path.
+pub fn make_shared(
+    roots: &Roots,
+    clip: &Clip,
+    threads: usize,
+    cancel: &Cancel,
+    progress: impl FnMut(f64),
+) -> Result<PathBuf> {
+    let info = clip.info.as_ref().context("the clip couldn't be read")?;
+    let dir = shared_dir(roots)
+        .filter(|_| roots.nas_online && roots.on_nas(&clip.path))
+        .context("the NAS isn't mounted")?;
+    let out = shared_path(&dir, &clip.path, clip.size);
+    if out.is_file() {
+        return Ok(out);
+    }
+    // One here already (the small size) is copied up instead.
+    if share(roots, clip)? {
+        return Ok(out);
+    }
+    let source = roots
+        .local_copy(&clip.path)
+        .filter(|c| c.is_file())
+        .unwrap_or_else(|| clip.path.clone());
+    make_to(&source, info, &out, threads, cancel, progress)
 }
 
 /// Runs an ffmpeg command that writes `-progress pipe:1`, reporting the share

@@ -47,12 +47,14 @@ enum Command {
     /// ones NAS clips are missing.
     Scan(Vec<PathBuf>, Roots, Option<BackupTo>, bool),
     /// Each clip (its Library path, the file to make the proxy of, its info).
-    Proxies(Vec<(PathBuf, PathBuf, MediaInfo)>),
+    Proxies(Vec<Clip>, Roots),
     /// Place markers in each clip from the best-matching course (a NAS
     /// clip's preview fetched or made first).
     AutoPlace(Vec<Clip>, Vec<Reference>, Roots),
     /// Copy these NAS clips down to edit, with proxies.
     Hydrate(Vec<Clip>, Roots),
+    /// Bring only these NAS clips' proxies here (decision 0009).
+    ProxiesHere(Vec<Clip>, Roots),
     /// Remove these NAS clips' local copies.
     Dehydrate(Vec<Clip>, Roots),
 }
@@ -190,6 +192,7 @@ struct Page {
     show_local: gtk::Button,
     try_again: gtk::Button,
     copy_here: gtk::Button,
+    proxies_here: gtk::Button,
     remove_local: gtk::Button,
     counts: gtk::Label,
     status: gtk::Label,
@@ -317,9 +320,13 @@ fn library_view(shared: &Shared) -> (gtk::Widget, gtk::Widget) {
     copy_here.set_tooltip_text(Some(
         "Copy the ticked clips from the NAS to this computer to edit, with proxies",
     ));
+    let proxies_here = button("Proxies here");
+    proxies_here.set_tooltip_text(Some(
+        "Bring only the ticked clips' proxies from the NAS, to edit on them without the originals (Resolve plays the proxies; render on a machine with the originals)",
+    ));
     let remove_local = button("Remove local copy");
     remove_local.set_tooltip_text(Some(
-        "Remove the ticked clips' local copies and proxies; the originals stay on the NAS",
+        "Remove the ticked clips' local copies and proxies here; the originals and the NAS's proxies stay on the NAS",
     ));
     let (organise, organise_items) = crate::organise_ui::menu_button(
         "Organise",
@@ -367,6 +374,7 @@ fn library_view(shared: &Shared) -> (gtk::Widget, gtk::Widget) {
         render.upcast_ref(),
         to_resolve.button.upcast_ref(),
         copy_here.upcast_ref(),
+        proxies_here.upcast_ref(),
         remove_local.upcast_ref(),
         untick.upcast_ref(),
     ] {
@@ -470,6 +478,7 @@ fn library_view(shared: &Shared) -> (gtk::Widget, gtk::Widget) {
         show_local: show_local.clone(),
         try_again: try_again.clone(),
         copy_here: copy_here.clone(),
+        proxies_here: proxies_here.clone(),
         remove_local: remove_local.clone(),
         counts,
         status,
@@ -542,7 +551,9 @@ fn library_view(shared: &Shared) -> (gtk::Widget, gtk::Widget) {
         p.shared.send_to_resolve(target, ids);
     });
     let p = page.clone();
-    copy_here.connect_clicked(move |_| start_hydrate(&p));
+    copy_here.connect_clicked(move |_| start_hydrate(&p, false));
+    let p = page.clone();
+    proxies_here.connect_clicked(move |_| start_hydrate(&p, true));
     let p = page.clone();
     remove_local.connect_clicked(move |_| confirm_dehydrate(&p));
     let p = page.clone();
@@ -715,7 +726,8 @@ fn library_view(shared: &Shared) -> (gtk::Widget, gtk::Widget) {
 /// each in the library as it finishes. Returns how many were made and failed.
 fn make_proxies(
     library: &Library,
-    queue: Vec<(PathBuf, PathBuf, MediaInfo)>,
+    queue: Vec<Clip>,
+    roots: &Roots,
     cancel: &Cancel,
     replies: &mpsc::Sender<Reply>,
     send_clips: &dyn Fn(&Library),
@@ -724,7 +736,8 @@ fn make_proxies(
     let total = queue.len();
     let (w, h) = queue
         .iter()
-        .map(|(_, _, i)| (i.width, i.height))
+        .filter_map(|c| c.info.as_ref())
+        .map(|i| (i.width, i.height))
         .max_by_key(|(w, h)| u64::from(*w) * u64::from(*h))
         .unwrap_or((3840, 2160));
     let plan = proxy::plan(w, h, total);
@@ -755,16 +768,19 @@ fn make_proxies(
                     if cancel.load(Ordering::Relaxed) {
                         break;
                     }
-                    let Some((i, (path, source, info))) = queue.lock().unwrap().pop_front() else {
+                    let Some((i, clip)) = queue.lock().unwrap().pop_front() else {
                         break;
                     };
+                    let path = clip.path.clone();
                     let _ = replies.send(Reply::Making(path.clone()));
-                    let result = proxy::make_with(&source, &info, plan.threads, cancel, |f| {
+                    // A NAS clip's: the NAS's if it has one, else made (and
+                    // shared), beside where its local copy goes.
+                    let result = proxy::ensure(roots, &clip, plan.threads, cancel, |f| {
                         progress.lock().unwrap()[i] = f;
                         report(*finished.lock().unwrap());
                     });
                     let state = match result {
-                        Ok(p) => ProxyState::Ready(p),
+                        Ok((p, _)) => ProxyState::Ready(p),
                         Err(_) if cancel.load(Ordering::Relaxed) => {
                             let _ = replies.send(Reply::Made(path));
                             break;
@@ -793,8 +809,10 @@ fn make_proxies(
     (made, failed)
 }
 
-/// Makes the catalog's preview for each NAS clip that has none, a few at a
-/// time; returns a sentence for the status line (empty if there were none).
+/// Makes the catalog's preview for each NAS clip that has none, then the
+/// NAS's proxy for each that has none (decision 0009: what a laptop edits
+/// on), a few at a time; returns a sentence for the status line (empty if
+/// there was nothing to do).
 fn make_previews(
     library: &Library,
     roots: &Roots,
@@ -802,34 +820,123 @@ fn make_previews(
     replies: &mpsc::Sender<Reply>,
     send_clips: &dyn Fn(&Library),
 ) -> String {
-    use std::sync::Mutex;
     if !roots.nas_online {
         // Previews are made for the NAS, and read from it.
         return String::new();
     }
     let clips = library.clips().unwrap_or_default();
-    // Previews made here before they were kept on the NAS go up first.
-    let shared = clips
+    // Previews and proxies made here before they were kept on the NAS go up
+    // first.
+    let on_nas: Vec<&Clip> = clips.iter().filter(|c| roots.on_nas(&c.path)).collect();
+    let shared = on_nas
         .iter()
-        .filter(|c| roots.on_nas(&c.path))
         .filter(|c| library::preview::share(roots, c).unwrap_or(false))
         .count();
-    let shared_text = if shared > 0 {
-        format!(
+    let shared_proxies = on_nas
+        .iter()
+        .filter(|c| library::proxy::share(roots, c).unwrap_or(false))
+        .count();
+    let mut text = String::new();
+    if shared > 0 {
+        text.push_str(&format!(
             " Put {shared} {} on the NAS.",
             plural(shared, "preview", "previews")
-        )
-    } else {
-        String::new()
-    };
-    let mut queue: Vec<Clip> = clips
-        .into_iter()
-        .filter(|c| roots.on_nas(&c.path) && c.preview.is_none() && c.info.is_some())
+        ));
+    }
+    if shared_proxies > 0 {
+        text.push_str(&format!(
+            " Put {shared_proxies} {} on the NAS.",
+            plural(shared_proxies, "proxy", "proxies")
+        ));
+    }
+    let mut queue: Vec<Clip> = on_nas
+        .iter()
+        .filter(|c| c.preview.is_none() && c.info.is_some())
+        .map(|c| (*c).clone())
         .collect();
     // Newest first: the footage most likely to be timed soon.
     queue.sort_by(|a, b| b.recorded.cmp(&a.recorded));
+    let previews = pool(
+        queue,
+        "previews of NAS clips",
+        cancel,
+        replies,
+        |clip, threads, progress| {
+            library::preview::ensure(roots, clip, threads, cancel, progress).map(|(path, _)| path)
+        },
+    );
+    for (path, preview) in &previews.made {
+        let _ = library.set_preview(path, Some(preview.clone()));
+    }
+    if !previews.is_empty() {
+        send_clips(library);
+        text.push_str(&previews.text("preview", "previews"));
+    }
+    if previews.paused || cancel.load(Ordering::Relaxed) {
+        return text;
+    }
+    let mut queue: Vec<Clip> = on_nas
+        .iter()
+        .filter(|c| c.info.is_some() && library::proxy::on_nas(roots, c).is_none())
+        .map(|c| (*c).clone())
+        .collect();
+    queue.sort_by(|a, b| b.recorded.cmp(&a.recorded));
+    let proxies = pool(
+        queue,
+        "proxies of NAS clips",
+        cancel,
+        replies,
+        |clip, threads, progress| {
+            library::proxy::make_shared(roots, clip, threads, cancel, progress)
+        },
+    );
+    if !proxies.is_empty() {
+        text.push_str(&proxies.text("proxy for the NAS", "proxies for the NAS"));
+    }
+    text
+}
+
+/// What [`pool`] did.
+#[derive(Default)]
+struct Pooled {
+    made: Vec<(PathBuf, PathBuf)>,
+    failed: Vec<String>,
+    paused: bool,
+}
+
+impl Pooled {
+    fn is_empty(&self) -> bool {
+        self.made.is_empty() && self.failed.is_empty() && !self.paused
+    }
+
+    fn text(&self, one: &str, many: &str) -> String {
+        let n = self.made.len();
+        let mut text = format!(" Made {n} {}.", plural(n, one, many));
+        if let Some(first) = self.failed.first() {
+            text.push_str(&format!(" {} failed ({first}).", self.failed.len()));
+        }
+        if self.paused {
+            text.push_str(
+                " Paused while on battery: the rest are made after a scan on mains power.",
+            );
+        }
+        text
+    }
+}
+
+/// Runs `make` on each clip of `queue`, a few at a time, stopping while on
+/// battery; each made file is returned with its clip's path.
+fn pool(
+    queue: Vec<Clip>,
+    what: &str,
+    cancel: &Cancel,
+    replies: &mpsc::Sender<Reply>,
+    make: impl Fn(&Clip, usize, &mut dyn FnMut(f64)) -> anyhow::Result<PathBuf> + Sync,
+) -> Pooled {
+    use std::sync::Mutex;
+    let mut out = Pooled::default();
     if queue.is_empty() {
-        return shared_text;
+        return out;
     }
     let paused = std::sync::atomic::AtomicBool::new(false);
     let total = queue.len();
@@ -845,15 +952,15 @@ fn make_previews(
     let report = |finished: usize| {
         let fraction = progress.lock().unwrap().iter().sum::<f64>() / total as f64;
         let _ = replies.send(Reply::Status(
-            format!("Making previews of NAS clips: {finished} of {total} done"),
+            format!("Making {what}: {finished} of {total} done"),
             Some(fraction),
         ));
     };
     std::thread::scope(|scope| {
         for _ in 0..jobs {
             let results = results.clone();
-            let (queue, progress, finished, report, paused) =
-                (&queue, &progress, &finished, &report, &paused);
+            let (queue, progress, finished, report, paused, make) =
+                (&queue, &progress, &finished, &report, &paused, &make);
             scope.spawn(move || {
                 loop {
                     if cancel.load(Ordering::Relaxed) {
@@ -867,11 +974,10 @@ fn make_previews(
                     let Some((i, clip)) = queue.lock().unwrap().pop_front() else {
                         break;
                     };
-                    let result = library::preview::ensure(roots, &clip, threads, cancel, |f| {
+                    let result = make(&clip, threads, &mut |f| {
                         progress.lock().unwrap()[i] = f;
                         report(*finished.lock().unwrap());
-                    })
-                    .map(|(path, _)| path);
+                    });
                     progress.lock().unwrap()[i] = 1.0;
                     *finished.lock().unwrap() += 1;
                     report(*finished.lock().unwrap());
@@ -881,29 +987,18 @@ fn make_previews(
         }
         drop(results);
     });
-    let (mut made, mut failed) = (0usize, Vec::new());
     for (path, result) in done {
         match result {
-            Ok(preview) => {
-                made += 1;
-                let _ = library.set_preview(&path, Some(preview));
-            }
+            Ok(file) => out.made.push((path, file)),
             Err(_) if cancel.load(Ordering::Relaxed) => {}
-            Err(e) => failed.push(format!(
+            Err(e) => out.failed.push(format!(
                 "{}: {e}",
                 path.file_name().unwrap_or_default().to_string_lossy()
             )),
         }
     }
-    send_clips(library);
-    let mut text = shared_text + &format!(" Made {made} {}.", plural(made, "preview", "previews"));
-    if let Some(first) = failed.first() {
-        text.push_str(&format!(" {} failed ({first}).", failed.len()));
-    }
-    if paused.load(Ordering::Relaxed) {
-        text.push_str(" Paused while on battery: the rest are made after a scan on mains power.");
-    }
-    text
+    out.paused = paused.load(Ordering::Relaxed);
+    out
 }
 
 fn worker(commands: mpsc::Receiver<Command>, replies: mpsc::Sender<Reply>, cancel: Cancel) {
@@ -987,13 +1082,13 @@ fn worker(commands: mpsc::Receiver<Command>, replies: mpsc::Sender<Reply>, cance
                         Err(e) => Reply::Error(format!("Scan failed: {e:#}.{note}")),
                     });
                 }
-                Command::Proxies(queue) => {
+                Command::Proxies(queue, roots) => {
                     if let Err(e) = proxy::check_ffmpeg() {
                         let _ = replies.send(Reply::Error(format!("{e:#}")));
                         continue;
                     }
                     let (made, failed) =
-                        make_proxies(&library, queue, &cancel, &replies, &send_clips);
+                        make_proxies(&library, queue, &roots, &cancel, &replies, &send_clips);
                     let mut text = format!("Made {made} {}.", plural(made, "proxy", "proxies"));
                     if failed > 0 {
                         text.push_str(&format!(" {failed} failed: see the Proxy column."));
@@ -1005,6 +1100,20 @@ fn worker(commands: mpsc::Receiver<Command>, replies: mpsc::Sender<Reply>, cance
                 }
                 Command::Hydrate(clips, roots) => {
                     let text = library::hydrate::copy_here(
+                        &library,
+                        &clips,
+                        &roots,
+                        &cancel,
+                        |text, f| {
+                            let _ = replies.send(Reply::Status(text, Some(f)));
+                        },
+                    )
+                    .text();
+                    send_clips(&library);
+                    let _ = replies.send(Reply::Done(text));
+                }
+                Command::ProxiesHere(clips, roots) => {
+                    let text = library::hydrate::proxies_here(
                         &library,
                         &clips,
                         &roots,
@@ -1395,15 +1504,20 @@ fn start_scan(p: &Page) {
 }
 
 /// The clips "Make proxies" would work on: the ticked ones, or else every
-/// readable clip without a good proxy. A NAS clip gets one only while it has
-/// a local copy (the proxy goes beside that).
-fn proxy_queue(s: &State) -> Vec<(PathBuf, PathBuf, MediaInfo)> {
+/// readable clip without a good proxy that's on this machine. A NAS clip's
+/// goes beside where its local copy goes (decision 0009), so without a
+/// local copy only a ticked one gets one (from the NAS's, or made).
+fn proxy_queue(s: &State) -> Vec<Clip> {
     s.clips
         .iter()
         .filter(|c| s.selected.is_empty() || s.selected.contains(&c.path))
-        .filter(|c| !matches!(c.proxy, ProxyState::Ready(_)))
-        .filter(|c| !s.roots.on_nas(&c.path) || c.local.is_some())
-        .filter_map(|c| Some((c.path.clone(), c.editable().to_owned(), c.info.clone()?)))
+        .filter(|c| !matches!(c.proxy, ProxyState::Ready(_)) && c.info.is_some())
+        .filter(|c| {
+            !s.roots.on_nas(&c.path)
+                || c.local.is_some()
+                || (s.selected.contains(&c.path) && s.roots.local.is_some() && s.roots.nas_online)
+        })
+        .cloned()
         .collect()
 }
 
@@ -1411,18 +1525,16 @@ fn confirm_proxies(p: &Page) {
     let queue = proxy_queue(&p.state.borrow());
     if queue.is_empty() {
         p.status.set_text(
-            "Every clip here with a local copy already has a proxy (clips only on the NAS get one with a local copy).",
+            "Every clip here with a local copy already has a proxy (tick clips that are only on the NAS to bring theirs here).",
         );
         return;
     }
-    let seconds: f64 = queue
-        .iter()
-        .filter_map(|(_, _, i)| i.duration_seconds)
-        .sum();
+    let infos: Vec<&MediaInfo> = queue.iter().filter_map(|c| c.info.as_ref()).collect();
+    let seconds: f64 = infos.iter().filter_map(|i| i.duration_seconds).sum();
     // ProRes 422 Proxy runs about 45 Mb/s at 1920x1080, 29.97 fps.
-    let bytes: f64 = queue
+    let bytes: f64 = infos
         .iter()
-        .map(|(_, _, i)| {
+        .map(|i| {
             let (w, h) = proxy::proxy_size(i);
             let rate = 45e6 / 8.0 * f64::from(w * h) / (1920.0 * 1080.0) * i.fps() / 29.97;
             rate * i.duration_seconds.unwrap_or(0.0)
@@ -1448,7 +1560,7 @@ fn confirm_proxies(p: &Page) {
         }
         let mut s = p2.state.borrow_mut();
         s.busy = true;
-        s.queued = queue.iter().map(|(path, _, _)| path.clone()).collect();
+        s.queued = queue.iter().map(|c| c.path.clone()).collect();
         drop(s);
         refill(&p2);
         task(
@@ -1459,7 +1571,10 @@ fn confirm_proxies(p: &Page) {
                 plural(queue.len(), "proxy", "proxies")
             ),
         );
-        let _ = p2.tx.send(Command::Proxies(queue.clone()));
+        let _ = p2.tx.send(Command::Proxies(
+            queue.clone(),
+            p2.state.borrow().roots.clone(),
+        ));
     });
     dialog.present(Some(&p.window));
 }
@@ -1497,9 +1612,18 @@ fn refresh_controls(p: &Page) {
     p.copy_here.set_visible(!ticked.is_empty());
     p.copy_here
         .set_sensitive(!s.busy && s.roots.nas_online && ticked.iter().any(|c| c.local.is_none()));
+    p.proxies_here.set_visible(!ticked.is_empty());
+    p.proxies_here.set_sensitive(
+        !s.busy
+            && s.roots.nas_online
+            && s.roots.local.is_some()
+            && ticked
+                .iter()
+                .any(|c| c.local.is_none() && !matches!(c.proxy, ProxyState::Ready(_))),
+    );
     p.remove_local.set_visible(!ticked.is_empty());
     p.remove_local
-        .set_sensitive(!s.busy && ticked.iter().any(|c| c.local.is_some()));
+        .set_sensitive(!s.busy && ticked.iter().any(|c| here(c)));
     p.rescan.set_sensitive(!s.busy && !no_folders);
     p.proxies.set_sensitive(!s.busy && !s.clips.is_empty());
     p.time.set_sensitive(s.selected.len() == 1);
@@ -2091,7 +2215,7 @@ fn shows(s: &State, view: &View, clip: &Clip) -> bool {
         }
         _ => {}
     }
-    let local = s.roots.on_nas(&clip.path) && clip.local.is_some();
+    let local = s.roots.on_nas(&clip.path) && here(clip);
     shown_in(
         view,
         s.runs.get(&run_key(&clip.path)),
@@ -2100,9 +2224,15 @@ fn shows(s: &State, view: &View, clip: &Clip) -> bool {
     )
 }
 
+/// Whether a NAS clip has anything on this machine: its local copy, or its
+/// proxy alone (decision 0009).
+fn here(clip: &Clip) -> bool {
+    clip.local.is_some() || matches!(clip.proxy, ProxyState::Ready(_))
+}
+
 /// Whether a clip with this run (or none) shows in `view`.
 /// `safe`: its original is verified on the NAS. `local`: it's a NAS clip with
-/// a local copy.
+/// a local copy or a proxy here.
 fn shown_in(view: &View, run: Option<&RunInfo>, safe: bool, local: bool) -> bool {
     match view {
         View::All => true,
@@ -2130,13 +2260,14 @@ fn gb(bytes: u64) -> String {
 }
 
 /// Asks the worker to copy the ticked NAS clips down.
-fn start_hydrate(p: &Page) {
+fn start_hydrate(p: &Page, proxies_only: bool) {
     let s = p.state.borrow();
     let clips: Vec<Clip> = s
         .clips
         .iter()
         .filter(|c| s.selected.contains(&c.path) && s.roots.on_nas(&c.path))
         .filter(|c| c.local.is_none() && c.info.is_some())
+        .filter(|c| !proxies_only || !matches!(c.proxy, ProxyState::Ready(_)))
         .cloned()
         .collect();
     let roots = s.roots.clone();
@@ -2145,18 +2276,27 @@ fn start_hydrate(p: &Page) {
         return;
     }
     p.state.borrow_mut().busy = true;
-    p.status.set_text("Copying from the NAS…");
+    p.status.set_text(if proxies_only {
+        "Bringing proxies from the NAS…"
+    } else {
+        "Copying from the NAS…"
+    });
     p.progress.set_visible(true);
     refresh_controls(p);
-    task(
-        p,
-        &format!(
-            "Copying {} {} here",
-            clips.len(),
-            plural(clips.len(), "clip", "clips")
-        ),
-    );
-    let _ = p.tx.send(Command::Hydrate(clips, roots));
+    let n = clips.len();
+    if proxies_only {
+        task(
+            p,
+            &format!("Bringing {n} {} here", plural(n, "proxy", "proxies")),
+        );
+        let _ = p.tx.send(Command::ProxiesHere(clips, roots));
+    } else {
+        task(
+            p,
+            &format!("Copying {n} {} here", plural(n, "clip", "clips")),
+        );
+        let _ = p.tx.send(Command::Hydrate(clips, roots));
+    }
 }
 
 /// Asks before removing the ticked clips' local copies.
@@ -2165,7 +2305,7 @@ fn confirm_dehydrate(p: &Page) {
     let clips: Vec<Clip> = s
         .clips
         .iter()
-        .filter(|c| s.selected.contains(&c.path) && c.local.is_some())
+        .filter(|c| s.selected.contains(&c.path) && s.roots.on_nas(&c.path) && here(c))
         .cloned()
         .collect();
     let roots = s.roots.clone();
@@ -2900,12 +3040,19 @@ fn nas_text(s: &State, clip: &Clip) -> (String, Option<String>) {
     if clip.preview.is_none() {
         tip.push_str("\nNo preview yet: it's made when the clip is timed or auto-placed, or in the background (Settings → Make missing previews).");
     }
-    match &clip.local {
-        Some(local) => (
+    match (&clip.local, &clip.proxy) {
+        (Some(local), _) => (
             "NAS · copy here".into(),
             Some(format!("{tip}\nLocal copy to edit: {}", local.display())),
         ),
-        None => ("NAS".into(), Some(tip)),
+        (None, ProxyState::Ready(proxy)) => (
+            "NAS · proxy here".into(),
+            Some(format!(
+                "{tip}\nOnly its proxy is here, to edit on: {}\nResolve plays the proxy; render on a machine with the original (Copy here).",
+                proxy.display()
+            )),
+        ),
+        (None, _) => ("NAS".into(), Some(tip)),
     }
 }
 
