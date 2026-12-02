@@ -275,8 +275,31 @@ pub fn shared_dir(roots: &Roots) -> Option<PathBuf> {
 
 /// The NAS's proxy of the clip (its original's path and size) in `dir`.
 pub fn shared_path(dir: &Path, clip: &Path, size: u64) -> PathBuf {
+    dir.join(shared_name(clip, size))
+}
+
+/// The file name of the NAS's proxy of the clip: its original's name and
+/// size.
+pub fn shared_name(clip: &Path, size: u64) -> String {
     let name = clip.file_name().unwrap_or_default().to_string_lossy();
-    dir.join(format!("{name}.{size}.mov"))
+    format!("{name}.{size}.mov")
+}
+
+/// The names of the proxies on the NAS ([`shared_name`]), read in one go so
+/// a list of clips can show which have one without a look per clip. Empty
+/// when the NAS isn't mounted.
+pub fn shared_names(roots: &Roots) -> std::collections::HashSet<String> {
+    shared_dir(roots)
+        .filter(|_| roots.nas_online)
+        .and_then(|dir| std::fs::read_dir(dir).ok())
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        // Ones still being made or copied are hidden (".<name>.partial…").
+        .filter(|name| !name.starts_with('.') && name.ends_with(".mov"))
+        .collect()
 }
 
 /// The NAS's proxy of a NAS clip, if the NAS is mounted and has one.
@@ -495,6 +518,36 @@ pub fn check_ffmpeg() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_the_nas_proxies_by_name() {
+        let nas = tempfile::tempdir().unwrap();
+        let roots = Roots {
+            nas: Some(nas.path().to_path_buf()),
+            nas_online: true,
+            ..Roots::default()
+        };
+        // No folder yet: none.
+        assert!(shared_names(&roots).is_empty());
+        let dir = shared_dir(&roots).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let clip = nas.path().join("2026/2026-11-29/cam/DJI_0001.MP4");
+        std::fs::write(shared_path(&dir, &clip, 1234), b"").unwrap();
+        // One still being made isn't counted.
+        std::fs::write(dir.join(".DJI_0002.MP4.99.partial.mov"), b"").unwrap();
+        std::fs::write(dir.join(".DJI_0003.MP4.99.mov.partial"), b"").unwrap();
+        let names = shared_names(&roots);
+        assert_eq!(names.len(), 1);
+        assert!(names.contains(&shared_name(&clip, 1234)));
+        // Another size is another file.
+        assert!(!names.contains(&shared_name(&clip, 99)));
+        // Unmounted: none, as nothing there can be used.
+        let offline = Roots {
+            nas_online: false,
+            ..roots
+        };
+        assert!(shared_names(&offline).is_empty());
+    }
 
     #[test]
     fn plans_jobs_by_cores_clips_and_memory() {
