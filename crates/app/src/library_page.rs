@@ -67,7 +67,8 @@ struct BackupTo {
 }
 
 enum Reply {
-    Clips(Vec<Clip>),
+    /// The catalog's clips, and the names of the proxies on the NAS.
+    Clips(Vec<Clip>, HashSet<String>),
     Status(String, Option<f64>),
     /// A clip's proxy is being made now.
     Making(PathBuf),
@@ -154,6 +155,9 @@ struct State {
     roots: Roots,
     /// What the local copies of NAS clips take, in bytes.
     local_bytes: u64,
+    /// The names of the proxies on the NAS (`proxy::shared_name`), as of the
+    /// last time the clips were read: another machine may have made them.
+    nas_proxies: HashSet<String>,
     /// Just imported: to auto-place once the next scan has found them.
     pending_auto: Vec<PathBuf>,
     /// A scan is wanted as soon as the worker is free.
@@ -473,6 +477,7 @@ fn library_view(shared: &Shared) -> (gtk::Widget, gtk::Widget) {
             journal_seen: None,
             roots: Roots::default(),
             local_bytes: 0,
+            nas_proxies: HashSet::new(),
             pending_auto: Vec::new(),
             rescan_wanted: false,
             scanning: false,
@@ -1060,7 +1065,8 @@ fn worker(commands: mpsc::Receiver<Command>, replies: mpsc::Sender<Reply>, cance
     std::thread::spawn(move || {
         let send_clips = |library: &Library| {
             if let Ok(clips) = library.clips() {
-                let _ = replies.send(Reply::Clips(clips));
+                let nas_proxies = library::proxy::shared_names(&roots());
+                let _ = replies.send(Reply::Clips(clips, nas_proxies));
             }
         };
         for command in commands {
@@ -1419,8 +1425,9 @@ fn plural<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
 
 fn handle(p: &Page, reply: Reply) {
     match reply {
-        Reply::Clips(clips) => {
+        Reply::Clips(clips, nas_proxies) => {
             let mut s = p.state.borrow_mut();
+            s.nas_proxies = nas_proxies;
             let present: HashSet<&PathBuf> = clips.iter().map(|c| &c.path).collect();
             s.selected.retain(|path| present.contains(path));
             s.local_bytes = library::hydrate::local_bytes(&clips, &s.roots);
@@ -1722,12 +1729,21 @@ fn refresh_controls(p: &Page) {
         .iter()
         .filter(|c| matches!(c.proxy, ProxyState::Ready(_)))
         .count();
-    p.counts.set_text(&format!(
-        "{} {} · {} with proxies",
+    let on_nas_only = s
+        .clips
+        .iter()
+        .filter(|c| !matches!(c.proxy, ProxyState::Ready(_)) && nas_proxy(&s, c))
+        .count();
+    let mut counts = format!(
+        "{} {} · {} with proxies here",
         s.clips.len(),
         plural(s.clips.len(), "clip", "clips"),
         with_proxy
-    ));
+    );
+    if on_nas_only > 0 {
+        counts.push_str(&format!(" · {on_nas_only} more on the NAS"));
+    }
+    p.counts.set_text(&counts);
 }
 
 /// Rebuilds the table from the state.
@@ -2097,9 +2113,13 @@ fn cell(s: &State, clip: &Clip, column: usize) -> (String, Option<String>) {
                 ProxyState::Ready(p) => ("Ready".into(), Some(p.display().to_string())),
                 ProxyState::Failed(e) => ("Failed".into(), Some(e.clone())),
                 ProxyState::Missing if info.is_none() => (String::new(), None),
+                ProxyState::Missing if nas_proxy(s, clip) => (
+                    "On the NAS".into(),
+                    Some("Its proxy is on the NAS, not here yet. Proxies here (or Open in Resolve → Proxies only) brings it down to edit on.".into()),
+                ),
                 ProxyState::Missing if s.roots.on_nas(&clip.path) && clip.local.is_none() => (
                     String::new(),
-                    Some("Made with a local copy, when the clip is pulled down to edit".into()),
+                    Some("No proxy on the NAS yet. A machine without a battery makes them in the background; Proxies here makes this one now.".into()),
                 ),
                 ProxyState::Missing => ("None".into(), None),
             }
@@ -3203,8 +3223,21 @@ fn nas_text(s: &State, clip: &Clip) -> (String, Option<String>) {
                 proxy.display()
             )),
         ),
+        (None, _) if nas_proxy(s, clip) => (
+            "NAS".into(),
+            Some(format!(
+                "{tip}\nIts proxy is on the NAS too: Proxies here brings it down to edit on."
+            )),
+        ),
         (None, _) => ("NAS".into(), Some(tip)),
     }
+}
+
+/// Whether the NAS has a proxy of this NAS clip (made on any machine).
+fn nas_proxy(s: &State, clip: &Clip) -> bool {
+    s.roots.on_nas(&clip.path)
+        && s.nas_proxies
+            .contains(&library::proxy::shared_name(&clip.path, clip.size))
 }
 
 /// The NAS column: whether the clip's original is verified there.
