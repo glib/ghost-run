@@ -48,7 +48,7 @@ Result<std::optional<QString>> optString(const Json &json, const char *key)
         return std::optional<QString>();
     }
     if (auto s = v->string()) {
-        return std::optional<QString>(*s);
+        return s;
     }
     return fail(QStringLiteral("invalid type for `%1`").arg(QLatin1StringView(key)));
 }
@@ -78,13 +78,13 @@ Result<MediaInfo> mediaInfoFromJson(const Json &json)
         if (!f->i64()) {
             return fail(QStringLiteral("invalid type for `frames`"));
         }
-        m.frames = *f->i64();
+        m.frames = f->i64();
     }
     if (const Json *d = json.get(QLatin1StringView("duration_seconds")); d != nullptr && !d->isNull()) {
         if (!d->number()) {
             return fail(QStringLiteral("invalid type for `duration_seconds`"));
         }
-        m.durationSeconds = *d->number();
+        m.durationSeconds = d->number();
     }
     for (auto [key, out] :
         {std::pair {"timecode", &m.timecode}, std::pair {"creation_time", &m.creationTime}}) {

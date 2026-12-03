@@ -69,6 +69,8 @@ template<class T> Result<T> withContext(Result<T> result, const QString &what)
 
 } // namespace ghostrun
 
+// The arguments name variables, so they can't be parenthesised.
+// NOLINTBEGIN(bugprone-macro-parentheses)
 #define GR_CONCAT_(a, b) a##b
 #define GR_CONCAT(a, b) GR_CONCAT_(a, b)
 #define GR_TRY_(expr, tried)                                                                                 \
@@ -87,3 +89,4 @@ template<class T> Result<T> withContext(Result<T> result, const QString &what)
         return std::unexpected(std::move(name##_result_.error()));                                           \
     }                                                                                                        \
     auto name = std::move(*name##_result_)
+// NOLINTEND(bugprone-macro-parentheses)

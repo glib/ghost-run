@@ -26,7 +26,7 @@ fn info(n: u32) -> MediaInfo {
         timecode: Some("07:52:36;12".into()),
         rotation: -180,
         creation_time: Some("2026-08-17T07:52:36.000000Z".into()),
-        has_audio: n % 2 == 0,
+        has_audio: n.is_multiple_of(2),
     }
 }
 

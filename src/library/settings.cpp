@@ -150,7 +150,7 @@ Result<AppSettings> AppSettings::fromToml(const QByteArray &bytes)
     AppSettings s;
     const auto optText = [](const Json &v, const QString &field) -> Result<std::optional<QString>> {
         if (auto t = v.string()) {
-            return std::optional<QString>(*t);
+            return t;
         }
         return invalid(field, "a string");
     };
@@ -233,7 +233,7 @@ Result<AppSettings> AppSettings::fromToml(const QByteArray &bytes)
             if (!n) {
                 return invalid(field, "f64");
             }
-            s.textScale = *n;
+            s.textScale = n;
         } else if (field == QLatin1String("window")) {
             if (v.object() == nullptr) {
                 return invalid(field, "struct WindowSize");

@@ -199,7 +199,7 @@ Result<Report> runWith(Library &library, const std::optional<QString> &runDataba
 Result<QString> copyChecked(const QString &src, const QString &dir, const QString &name)
 {
     const QString tmp = paths::join(dir, QLatin1Char('.') + name + QStringLiteral(".partial"));
-    const QString target = paths::join(dir, name);
+    QString target = paths::join(dir, name);
     removeFile(tmp);
     const auto written = [&]() -> Result<void> {
         auto from = Fd::open(src, O_RDONLY);

@@ -50,7 +50,7 @@ std::optional<QString> sharedDir(const Roots &roots)
 
 std::optional<QString> find(const Roots &roots, const QString &clip, std::uint64_t size)
 {
-    const QString local = previewPath(roots.catalog, clip, size);
+    QString local = previewPath(roots.catalog, clip, size);
     if (isFile(local)) {
         return local;
     }
