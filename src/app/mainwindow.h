@@ -21,6 +21,7 @@ class QToolButton;
 namespace ghostrun::app {
 
 class JobsDrawer;
+class LibraryPage;
 class Shared;
 
 class MainWindow : public KXmlGuiWindow {
@@ -61,6 +62,7 @@ private:
     QListWidget *m_pages = nullptr;
     QWidget *m_views = nullptr;
     QWidget *m_viewsSlot = nullptr;
+    LibraryPage *m_library = nullptr;
     QStackedWidget *m_stack = nullptr;
     QToolButton *m_jobsButton = nullptr;
     QLabel *m_activity = nullptr;

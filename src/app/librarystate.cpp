@@ -153,7 +153,9 @@ QString shortTime(const QString &stamp)
 
 QString scanSummary(const library::scan::ScanReport &r)
 {
-    QString text = QStringLiteral("%1 %2 found").arg(r.found).arg(plural(r.found, QStringLiteral("clip"), QStringLiteral("clips")));
+    QString text = QStringLiteral("%1 %2 found")
+                       .arg(r.found)
+                       .arg(plural(r.found, QStringLiteral("clip"), QStringLiteral("clips")));
     if (r.probed > 0) {
         text += QStringLiteral(", %1 new or changed").arg(r.probed);
     }
@@ -168,7 +170,7 @@ QString scanSummary(const library::scan::ScanReport &r)
 
 QString runKey(const QString &path)
 {
-    const QString name = QFileInfo(path).fileName().toLower();
+    QString name = QFileInfo(path).fileName().toLower();
     if (name.endsWith(QLatin1String(".mov"))) {
         const QString original = name.chopped(4);
         if (original.contains(QLatin1Char('.'))) {
@@ -191,14 +193,15 @@ QHash<QString, RunInfo> runsByClip(const timer::TimerDatabase &db)
     for (const timer::RunRecord &run : db.runs) {
         const auto course = db.courseById(run.courseId);
         const auto place = places.value(run.id);
-        out.insert(runKey(run.filename), RunInfo {
-                                             run.id,
-                                             run.courseId,
-                                             course ? (*course)->name : run.courseId,
-                                             place.first,
-                                             place.second,
-                                             run.ignored,
-                                         });
+        out.insert(runKey(run.filename),
+            RunInfo {
+                run.id,
+                run.courseId,
+                course ? (*course)->name : run.courseId,
+                place.first,
+                place.second,
+                run.ignored,
+            });
     }
     return out;
 }
@@ -266,7 +269,8 @@ bool safe(const State &s, const QString &clip)
 
 bool nasProxy(const State &s, const Clip &clip)
 {
-    return s.roots.onNas(clip.path) && s.nasProxies.contains(library::proxy::sharedName(clip.path, clip.size));
+    return s.roots.onNas(clip.path)
+        && s.nasProxies.contains(library::proxy::sharedName(clip.path, clip.size));
 }
 
 bool shownIn(const View &view, const RunInfo *run, bool safe, bool local)
@@ -336,9 +340,8 @@ QString clipTitle(const State &s, const Clip &clip)
         when = QDateTime::fromString(*clip.recorded, QStringLiteral("yyyy-MM-dd HH:mm:ss"));
     }
     const QString key = library::organise::key(clip);
-    const auto ride = std::ranges::find_if(s.rides, [&](const library::organise::Ride &r) {
-        return r.name.has_value() && r.clips.contains(key);
-    });
+    const auto ride = std::ranges::find_if(s.rides,
+        [&](const library::organise::Ride &r) { return r.name.has_value() && r.clips.contains(key); });
     const QLocale c = QLocale::c();
     if (ride != s.rides.end()) {
         if (when.isValid()) {
@@ -385,13 +388,14 @@ Text draftText(const State &s, const library::Draft &d)
     if (d.source == QLatin1String("auto")) {
         const std::size_t n = d.toCheck();
         if (n == 0) {
-            return {course + QStringLiteral(": looks right"), tip + QStringLiteral(". Auto-placed, all markers confident.")};
+            return {course + QStringLiteral(": looks right"),
+                tip + QStringLiteral(". Auto-placed, all markers confident.")};
         }
         return {QStringLiteral("%1: %2 to check").arg(course).arg(n),
             tip
                 + QStringLiteral(". Auto-place wasn't sure of %1 %2.")
-                      .arg(n)
-                      .arg(plural(n, QStringLiteral("marker"), QStringLiteral("markers")))};
+                    .arg(n)
+                    .arg(plural(n, QStringLiteral("marker"), QStringLiteral("markers")))};
     }
     return {course + QStringLiteral(": draft"), tip};
 }
@@ -403,12 +407,13 @@ Text nasText(const State &s, const Clip &clip)
         tip += QStringLiteral("\nThe NAS isn't mounted now: shown as last catalogued.");
     }
     if (!clip.preview) {
-        tip += QStringLiteral(
-            "\nNo preview yet: it's made when the clip is timed or auto-placed, or in the background (Settings → "
-            "Make missing previews).");
+        tip += QStringLiteral("\nNo preview yet: it's made when the clip is timed or auto-placed, or in the "
+                              "background (Settings → "
+                              "Make missing previews).");
     }
     if (clip.local) {
-        return {QStringLiteral("NAS · copy here"), tip + QStringLiteral("\nLocal copy to edit: ") + *clip.local};
+        return {
+            QStringLiteral("NAS · copy here"), tip + QStringLiteral("\nLocal copy to edit: ") + *clip.local};
     }
     if (ready(clip)) {
         return {QStringLiteral("NAS · proxy here"),
@@ -434,10 +439,12 @@ Text backupText(const Backup *backup)
             QStringLiteral("Not imported through Ghost Run: no verified copy on the NAS")};
     case Backup::Kind::OnNas:
         return {QStringLiteral("Backed up"),
-            QStringLiteral("Original verified on the NAS %1: %2").arg(shortTime(backup->verifiedAt), backup->original)};
+            QStringLiteral("Original verified on the NAS %1: %2")
+                .arg(shortTime(backup->verifiedAt), backup->original)};
     case Backup::Kind::IsOriginal:
         return {QStringLiteral("Original"),
-            QStringLiteral("This is the original, verified on the NAS %1").arg(shortTime(backup->verifiedAt))};
+            QStringLiteral("This is the original, verified on the NAS %1")
+                .arg(shortTime(backup->verifiedAt))};
     case Backup::Kind::Missing:
         return {QStringLiteral("Missing"),
             QStringLiteral(
@@ -504,13 +511,15 @@ Text proxyCell(const State &s, const Clip &clip)
     }
     if (nasProxy(s, clip)) {
         return {QStringLiteral("On the NAS"),
-            QStringLiteral("Its proxy is on the NAS, not here yet. Proxies here (or Open in Resolve → Proxies only) "
-                           "brings it down to edit on.")};
+            QStringLiteral(
+                "Its proxy is on the NAS, not here yet. Proxies here (or Open in Resolve → Proxies only) "
+                "brings it down to edit on.")};
     }
     if (s.roots.onNas(clip.path) && !clip.local) {
         return {QString(),
-            QStringLiteral("No proxy on the NAS yet. A machine without a battery makes them in the background; "
-                           "Proxies here makes this one now.")};
+            QStringLiteral(
+                "No proxy on the NAS yet. A machine without a battery makes them in the background; "
+                "Proxies here makes this one now.")};
     }
     return {QStringLiteral("None"), std::nullopt};
 }
@@ -536,7 +545,8 @@ Text courseCell(const State &s, const Clip &clip)
     const auto hint = s.stravaHints.constFind(clip.path);
     if (hint != s.stravaHints.cend()) {
         return {hint->first + QLatin1Char('?'),
-            QStringLiteral("Strava: this clip passes %1's start %2 in").arg(hint->first, duration(hint->second))};
+            QStringLiteral("Strava: this clip passes %1's start %2 in")
+                .arg(hint->first, duration(hint->second))};
     }
     return {};
 }
@@ -574,7 +584,8 @@ Text cell(const State &s, const Clip &clip, int cell)
         } else {
             source = QStringLiteral("From the file's modification time: the camera didn't say");
         }
-        const QString mark = clip.recordedSource == QLatin1String("modified") ? QStringLiteral(" *") : QString();
+        const QString mark
+            = clip.recordedSource == QLatin1String("modified") ? QStringLiteral(" *") : QString();
         return {clip.recorded.value_or(QString()) + mark, source};
     }
     case CellLength:
@@ -612,7 +623,9 @@ std::weak_ordering textOrder(const QString &a, const QString &b)
         return a.isEmpty() ? std::weak_ordering::greater : std::weak_ordering::less;
     }
     const int c = a.toLower().compare(b.toLower());
-    return c < 0 ? std::weak_ordering::less : c > 0 ? std::weak_ordering::greater : std::weak_ordering::equivalent;
+    return c < 0 ? std::weak_ordering::less
+        : c > 0  ? std::weak_ordering::greater
+                 : std::weak_ordering::equivalent;
 }
 
 std::partial_ordering numberOrder(std::optional<double> a, std::optional<double> b)
@@ -777,7 +790,8 @@ void keepView(State &s)
         there = std::ranges::any_of(s.catalog.collections, [&](const auto &c) { return c.id == s.view.id; });
         break;
     case View::Kind::Tag:
-        there = std::ranges::any_of(s.catalog.tags, [&](const auto &tags) { return tags.contains(s.view.text); });
+        there = std::ranges::any_of(
+            s.catalog.tags, [&](const auto &tags) { return tags.contains(s.view.text); });
         break;
     case View::Kind::Feature:
         there = std::ranges::any_of(s.catalog.features, [&](const auto &f) { return f.id == s.view.id; });

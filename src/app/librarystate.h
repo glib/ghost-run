@@ -17,10 +17,10 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
-#include <cstdint>
-#include <optional>
 #include <array>
 #include <compare>
+#include <cstdint>
+#include <optional>
 #include <utility>
 #include <vector>
 

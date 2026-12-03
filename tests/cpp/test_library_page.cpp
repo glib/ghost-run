@@ -3,9 +3,14 @@
 // texts, views and panel rows the Rust page showed.
 
 #include "app/librarystate.h"
+#include "app/libraryworker.h"
 #include "library/proxy.h"
 
+#include <QDir>
+#include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
+#include <mutex>
 
 using namespace ghostrun;
 using namespace ghostrun::app::librarypage;
@@ -35,8 +40,8 @@ library::MediaInfo info(double seconds)
 
 timer::RunRecord run(const QString &id, const QString &file, std::int64_t finish, bool ignored)
 {
-    timer::RunRecord r = timer::RunRecord::make(id, QStringLiteral("lw"), QStringLiteral("2026-09-01"), file, 30.0,
-        {{QStringLiteral("Start"), 0}, {QStringLiteral("Finish"), finish}});
+    timer::RunRecord r = timer::RunRecord::make(id, QStringLiteral("lw"), QStringLiteral("2026-09-01"), file,
+        30.0, {{QStringLiteral("Start"), 0}, {QStringLiteral("Finish"), finish}});
     r.ignored = ignored;
     return r;
 }
@@ -46,7 +51,62 @@ timer::RunRecord run(const QString &id, const QString &file, std::int64_t finish
 class TestLibraryPage : public QObject {
     Q_OBJECT
 
+    QTemporaryDir m_home;
+
 private slots:
+    void initTestCase()
+    {
+        // The catalog goes to a throwaway home, never the user's.
+        qputenv("XDG_CONFIG_HOME", m_home.filePath(QStringLiteral("config")).toUtf8());
+        qputenv("XDG_DATA_HOME", m_home.filePath(QStringLiteral("data")).toUtf8());
+    }
+
+    void theWorkerScansOnItsOwnThread()
+    {
+        QTemporaryDir footage;
+        std::mutex lock;
+        std::vector<Reply> replies;
+        std::vector<Qt::HANDLE> threads;
+        {
+            Worker worker([&](Reply r) {
+                const std::scoped_lock l(lock);
+                replies.push_back(std::move(r));
+                threads.push_back(QThread::currentThreadId());
+            });
+            worker.send(ScanCommand {{footage.path()}, {}, std::nullopt, false}, {});
+            QTRY_VERIFY([&] {
+                const std::scoped_lock l(lock);
+                return !replies.empty() && std::holds_alternative<DoneReply>(replies.back());
+            }());
+        }
+        const auto &done = std::get<DoneReply>(replies.back());
+        QVERIFY(done.ok);
+        QCOMPARE(done.text, QStringLiteral("0 clips found."));
+        QVERIFY(std::ranges::any_of(
+            replies, [](const Reply &r) { return std::holds_alternative<ClipsReply>(r); }));
+        QVERIFY(threads.front() != QThread::currentThreadId());
+
+        // Gone with commands still queued: they're stopped, not waited for.
+        Worker busy([](const Reply &) { });
+        for (int i = 0; i < 3; ++i) {
+            busy.send(ScanCommand {{footage.path()}, {}, std::nullopt, false}, {});
+        }
+    }
+
+    void scansCoverImportsFoldersToo()
+    {
+        library::Roots roots;
+        roots.local = QStringLiteral("/local/footage");
+        roots.nas = QStringLiteral("/nas/footage");
+        roots.nasOnline = false;
+        QCOMPARE(scanFolders({QStringLiteral("/local")}, roots), QStringList({QStringLiteral("/local")}));
+        QCOMPARE(scanFolders({QStringLiteral("/loc")}, roots),
+            QStringList({QStringLiteral("/loc"), QStringLiteral("/local/footage")}));
+        roots.nasOnline = true;
+        QCOMPARE(scanFolders({}, roots),
+            QStringList({QStringLiteral("/local/footage"), QStringLiteral("/nas/footage")}));
+    }
+
     void editingCopiesMatchRunsByTheOriginalName()
     {
         QCOMPARE(runKey(QStringLiteral("/v/GX010150.MP4.mov")), QStringLiteral("gx010150.mp4"));
@@ -126,7 +186,8 @@ private slots:
     void typedTagsAreSplitTrimmedAndDeduplicated()
     {
         QCOMPARE(newTags(QStringLiteral(" gear: Fox helmet, wet,, Wet , people: Sam ")),
-            QStringList({QStringLiteral("gear: Fox helmet"), QStringLiteral("wet"), QStringLiteral("people: Sam")}));
+            QStringList(
+                {QStringLiteral("gear: Fox helmet"), QStringLiteral("wet"), QStringLiteral("people: Sam")}));
         QVERIFY(newTags(QStringLiteral(" , ")).isEmpty());
     }
 
@@ -185,8 +246,9 @@ private slots:
         d.source = QStringLiteral("manual");
         s.drafted.insert(c.path, d);
         QCOMPARE(cell(s, c, CellCourse).text, QStringLiteral("Lower Woods: draft"));
-        s.runs.insert(QStringLiteral("gx010150.mp4"), RunInfo {QStringLiteral("r1"), QStringLiteral("lw"),
-                                                          QStringLiteral("Lower Woods"), 9.0, 1, false});
+        s.runs.insert(QStringLiteral("gx010150.mp4"),
+            RunInfo {
+                QStringLiteral("r1"), QStringLiteral("lw"), QStringLiteral("Lower Woods"), 9.0, 1, false});
         QCOMPARE(cell(s, c, CellCourse).text, QStringLiteral("Lower Woods (changed)"));
         QCOMPARE(cell(s, c, CellLap).text, QStringLiteral("0:09.000 · best"));
 
@@ -248,7 +310,8 @@ private slots:
         b.original = QStringLiteral("/nas/A.MP4");
         b.verifiedAt = QStringLiteral("2026-08-26T20:00:00.123Z");
         QCOMPARE(backupText(&b).text, QStringLiteral("Backed up"));
-        QCOMPARE(*backupText(&b).tip, QStringLiteral("Original verified on the NAS 2026-08-26 20:00: /nas/A.MP4"));
+        QCOMPARE(
+            *backupText(&b).tip, QStringLiteral("Original verified on the NAS 2026-08-26 20:00: /nas/A.MP4"));
         b.kind = Backup::Kind::Missing;
         QCOMPARE(backupText(&b).text, QStringLiteral("Missing"));
 
@@ -290,7 +353,8 @@ private slots:
         queue = proxyQueue(s);
         QCOMPARE(queue.size(), std::size_t {1});
         QCOMPARE(queue[0].path, nasOnly.path);
-        QVERIFY(proxiesQuestion(queue).startsWith(QStringLiteral("1 clip, 1:00 of footage. They take about ")));
+        QVERIFY(
+            proxiesQuestion(queue).startsWith(QStringLiteral("1 clip, 1:00 of footage. They take about ")));
     }
 
     void thePanelCountsEachView()
@@ -301,28 +365,25 @@ private slots:
         s.clips = {a, b};
         s.courses = {{QStringLiteral("lw"), QStringLiteral("Lower Woods")}};
         s.runs.insert(QStringLiteral("a.mp4"),
-            RunInfo {QStringLiteral("r1"), QStringLiteral("lw"), QStringLiteral("Lower Woods"), 9.0, 1, false});
+            RunInfo {
+                QStringLiteral("r1"), QStringLiteral("lw"), QStringLiteral("Lower Woods"), 9.0, 1, false});
         library::organise::Collection c;
         c.id = 4;
         c.name = QStringLiteral("Race build-up");
         c.clips = {library::organise::key(b)};
         s.catalog.collections.push_back(c);
         const auto rows = panelRows(s);
-        const auto find = [&](const QString &key) {
-            return std::ranges::find(rows, key, &PanelRow::key);
-        };
+        const auto find = [&](const QString &key) { return std::ranges::find(rows, key, &PanelRow::key); };
         QCOMPARE(find(QStringLiteral("all"))->count, std::size_t {2});
         QCOMPARE(find(QStringLiteral("untimed"))->count, std::size_t {1});
         QCOMPARE(find(QStringLiteral("collection:4"))->count, std::size_t {1});
         QCOMPARE(find(QStringLiteral("course:lw"))->count, std::size_t {1});
         QCOMPARE(find(QStringLiteral("course:lw"))->title, QStringLiteral("Lower Woods"));
         // Headings for the sections that have something; none for the rest.
-        QVERIFY(std::ranges::any_of(rows, [](const PanelRow &r) {
-            return r.key.isEmpty() && r.title == QLatin1String("Collections");
-        }));
-        QVERIFY(std::ranges::none_of(rows, [](const PanelRow &r) {
-            return r.key.isEmpty() && r.title == QLatin1String("Tags");
-        }));
+        QVERIFY(std::ranges::any_of(rows,
+            [](const PanelRow &r) { return r.key.isEmpty() && r.title == QLatin1String("Collections"); }));
+        QVERIFY(std::ranges::none_of(
+            rows, [](const PanelRow &r) { return r.key.isEmpty() && r.title == QLatin1String("Tags"); }));
 
         s.selected = {a.path, b.path};
         QCOMPARE(tickedRuns(s), QStringList({QStringLiteral("r1")}));

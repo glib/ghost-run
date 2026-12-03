@@ -2,6 +2,7 @@
 
 #include "app/appearance.h"
 #include "app/jobsdrawer.h"
+#include "app/librarypage.h"
 #include "app/settingsdialog.h"
 #include "app/shared.h"
 
@@ -99,6 +100,10 @@ MainWindow::MainWindow(QWidget *parent)
     split->setCollapsible(0, false);
     split->setCollapsible(1, false);
     setCentralWidget(split);
+
+    m_library = new LibraryPage(m_shared, this);
+    setPage(QStringLiteral("library"), m_library);
+    setLibraryViews(m_library->views());
 
     m_drawer = new JobsDrawer(m_shared, this);
     m_drawer->setMinimumWidth(360);
