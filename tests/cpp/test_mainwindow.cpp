@@ -12,6 +12,7 @@
 #include "app/mainwindow.h"
 #include "app/settingsdialog.h"
 #include "app/shared.h"
+#include "app/timepage.h"
 #include "library/settings.h"
 #include "library/store.h"
 #include "timer/database.h"
@@ -23,14 +24,18 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
+#include <QProcess>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QSlider>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
@@ -151,8 +156,10 @@ private slots:
         window.selectPage(QStringLiteral("runs"));
         window.shared()->timeClip(QStringLiteral("/footage/a.mp4"));
         QCOMPARE(window.currentPage(), QStringLiteral("library"));
-        QCOMPARE(window.shared()->takeClipToTime(), std::optional(QStringLiteral("/footage/a.mp4")));
+        // The Time page takes it (and says it can't be read).
         QCOMPARE(window.shared()->takeClipToTime(), std::nullopt);
+        QVERIFY(window.findChild<TimePage *>()->status().startsWith(
+            QStringLiteral("/footage/a.mp4 can't be read")));
         window.shared()->showVideo(7);
         QCOMPARE(window.currentPage(), QStringLiteral("videos"));
         QVERIFY(!window.jobsShown());
@@ -564,6 +571,94 @@ private slots:
         QVERIFY(after.has_value());
         QCOMPARE(after->runs.at(0).courseId, added->first);
         QVERIFY(shared.update([&](library::AppSettings &s) { s.runDatabase.reset(); }).has_value());
+    }
+
+    void aClipIsTimedOverTheLibrary()
+    {
+        // A two-second test pattern, ten frames a second.
+        const QString clip = m_home.filePath(QStringLiteral("footage/GX010200.MP4"));
+        QVERIFY(QDir().mkpath(m_home.filePath(QStringLiteral("footage"))));
+        QProcess ffmpeg;
+        ffmpeg.start(QStringLiteral("ffmpeg"),
+            {QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-y"), QStringLiteral("-f"),
+                QStringLiteral("lavfi"), QStringLiteral("-i"),
+                QStringLiteral("testsrc2=size=320x180:rate=10"), QStringLiteral("-t"), QStringLiteral("2"),
+                QStringLiteral("-c:v"), QStringLiteral("mpeg4"), clip});
+        QVERIFY(ffmpeg.waitForFinished(60000));
+        QCOMPARE(ffmpeg.exitCode(), 0);
+
+        const QString runs = m_home.filePath(QStringLiteral("timed.yaml"));
+        timer::TimerDatabase db;
+        db.courses.push_back({QStringLiteral("rd"), QStringLiteral("Ridge"), 1});
+        QVERIFY(db.save(runs).has_value());
+
+        MainWindow window;
+        QVERIFY(window.shared()->update([&](library::AppSettings &s) { s.runDatabase = runs; }).has_value());
+        window.resize(1200, 760);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *time = window.findChild<TimePage *>();
+        auto *nav = qobject_cast<QStackedWidget *>(time->parentWidget());
+        QVERIFY(nav != nullptr);
+        QVERIFY(nav->currentWidget() != time);
+
+        // Double-clicking a clip (or Time it) opens it over the Library.
+        window.shared()->timeClip(clip);
+        QCOMPARE(window.currentPage(), QStringLiteral("library"));
+        QCOMPARE(nav->currentWidget(), time);
+        QVERIFY2(time->state().open.has_value(), qPrintable(time->status()));
+        QCOMPARE(time->state().open->frames, 20);
+        QCOMPARE(time->state().course, QStringLiteral("rd"));
+        QTRY_COMPARE(time->shownFrame(), 0);
+
+        // Step, place Start and Finish, and commit.
+        time->setNextMarker();
+        time->go(timepage::Step::secondsBy(1));
+        time->go(timepage::Step::frames(3));
+        QCOMPARE(time->state().position, 13);
+        QTRY_COMPARE(time->shownFrame(), 13);
+        QCOMPARE(time->findChild<QSlider *>()->value(), 13);
+        time->setNextMarker();
+        QCOMPARE(time->state().markers,
+            (timer::MarkerFrames {{QStringLiteral("Start"), 0}, {QStringLiteral("Finish"), 13}}));
+        QVERIFY(time->state().unsaved);
+        // Kept as a draft meanwhile.
+        auto draft
+            = library::Library::openDefault().and_then([&](library::Library l) { return l.draft(clip); });
+        QVERIFY(draft.has_value() && draft->has_value());
+        QCOMPARE(draft->value().courseId, QStringLiteral("rd"));
+
+        if (const QString shots = qEnvironmentVariable("GHOST_RUN_SCREENSHOTS"); !shots.isEmpty()) {
+            QApplication::processEvents();
+            QVERIFY(window.grab().save(shots + QStringLiteral("/time.png")));
+        }
+
+        QSignalSpy changes(window.shared(), &Shared::changed);
+        time->commitRun();
+        QVERIFY2(time->status().startsWith(QStringLiteral("Saved as run_")), qPrintable(time->status()));
+        QVERIFY(time->status().contains(QStringLiteral(": lap 0:01.300")));
+        QVERIFY(std::ranges::any_of(
+            changes, [](const QList<QVariant> &a) { return a.at(0).value<Change>() == Change::Runs; }));
+        QVERIFY(!time->state().unsaved);
+        const auto saved = timer::TimerDatabase::load(runs);
+        QVERIFY(saved.has_value());
+        QCOMPARE(saved->runs.size(), 1U);
+        QCOMPARE(saved->runs.front().courseId, QStringLiteral("rd"));
+        QCOMPARE(saved->runs.front().markerFrames.at(QStringLiteral("Finish")), 13);
+        draft = library::Library::openDefault().and_then([&](library::Library l) { return l.draft(clip); });
+        QVERIFY(draft.has_value() && !draft->has_value());
+
+        // Opening it again loads its run.
+        window.shared()->timeClip(clip);
+        QCOMPARE(time->state().runId, saved->runs.front().id);
+        QVERIFY(time->status().startsWith(QStringLiteral("This clip is run_")));
+
+        // Back returns to the Library.
+        auto *backButton = time->findChild<QToolButton *>();
+        QCOMPARE(backButton->toolTip(), QStringLiteral("Back to the Library"));
+        backButton->click();
+        QVERIFY(nav->currentWidget() != time);
+        QVERIFY(window.shared()->update([&](library::AppSettings &s) { s.runDatabase.reset(); }).has_value());
     }
 
     void backgroundWorkReportsOnTheUiThread()
