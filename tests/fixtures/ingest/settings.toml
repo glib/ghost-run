@@ -1,0 +1,15 @@
+version = 1
+source = "/run/media/liam/OSMO ACTION"
+high_contrast = false
+text_scale = 1.25
+workflow = "Ingest"
+
+[archive]
+path = "/mnt/nas/footage/Originals"
+expected_mount = "cifs|//nas.local/footage|/"
+shared = true
+
+[editing]
+path = "/home/liam/Videos/Editing é"
+expected_mount = "btrfs|/dev/nvme0n1p3|/@home"
+shared = false

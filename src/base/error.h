@@ -11,6 +11,8 @@ namespace ghostrun {
 struct Error {
     int kind = 0;
     QString message;
+    /// The errno behind it, if it came from the OS (kept through `context`).
+    int os = 0;
 
     Error() = default;
     Error(QString msg)
@@ -39,6 +41,30 @@ inline std::unexpected<Error> fail(int kind, QString message)
 inline QString osErrorText(int err)
 {
     return QString::fromStdString(std::generic_category().message(err));
+}
+
+/// An OS error as Rust's `io::Error` prints it: "No such file or directory (os error 2)".
+inline Error osError(int err)
+{
+    Error e(osErrorText(err) + QStringLiteral(" (os error %1)").arg(err));
+    e.os = err;
+    return e;
+}
+
+/// anyhow's `.context()`: "context: cause", keeping the cause's kind and errno.
+inline Error context(Error e, const QString &what)
+{
+    e.message = what + QStringLiteral(": ") + e.message;
+    return e;
+}
+
+/// `result`, with `what` in front of its error.
+template<class T> Result<T> withContext(Result<T> result, const QString &what)
+{
+    if (!result) {
+        return std::unexpected(context(std::move(result.error()), what));
+    }
+    return result;
 }
 
 } // namespace ghostrun

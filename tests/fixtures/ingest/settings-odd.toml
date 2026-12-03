@@ -1,0 +1,5 @@
+version = 1
+source = '''/media/it's "quoted" \ back'''
+high_contrast = false
+text_scale = 2.0
+workflow = "Convert"
