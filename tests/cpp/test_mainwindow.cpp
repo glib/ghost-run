@@ -6,25 +6,37 @@
 
 #include "app/appearance.h"
 #include "app/background.h"
+#include "app/dialogs.h"
 #include "app/jobsdrawer.h"
+#include "app/librarypage.h"
 #include "app/mainwindow.h"
 #include "app/settingsdialog.h"
 #include "app/shared.h"
 #include "library/settings.h"
+#include "library/store.h"
+#include "timer/database.h"
 
 #include <KActionCollection>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QMenuBar>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QSpinBox>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
+#include <QToolButton>
+#include <QTreeView>
+#include <QTreeWidget>
 
 using namespace ghostrun;
 using namespace ghostrun::app;
@@ -33,6 +45,18 @@ class TestMainWindow : public QObject {
     Q_OBJECT
 
     QTemporaryDir m_home;
+
+    /// The dialog open now (the last one opened).
+    static QDialog *openDialog()
+    {
+        QDialog *found = nullptr;
+        for (QWidget *w : QApplication::topLevelWidgets()) {
+            if (auto *d = qobject_cast<QDialog *>(w); d != nullptr && d->isVisible()) {
+                found = d;
+            }
+        }
+        return found;
+    }
 
     static library::AppSettings saved()
     {
@@ -294,6 +318,252 @@ private slots:
         QLabel label;
         dim(&label);
         QCOMPARE(label.foregroundRole(), QPalette::PlaceholderText);
+    }
+
+    void theLibraryTicksFlagsAndFilters()
+    {
+        // Three clips in the catalog, as a scan would have left them.
+        {
+            auto library = library::Library::openDefault();
+            QVERIFY2(library.has_value(), qPrintable(library ? QString() : library.error().message));
+            const std::array<std::pair<const char *, const char *>, 3> clips {{
+                {"/footage/2026/GX010150.MP4", "2026-11-24 09:30:00"},
+                {"/footage/2026/GX010151.MP4", "2026-11-24 10:05:00"},
+                {"/footage/2026/GX010152.MP4", "2026-11-23 16:40:00"},
+            }};
+            for (const auto &[path, when] : clips) {
+                library::Clip c;
+                c.path = QLatin1String(path);
+                c.size = 1000;
+                c.recorded = QLatin1String(when);
+                c.recordedSource = QStringLiteral("filename");
+                library::MediaInfo info;
+                info.codec = QStringLiteral("hevc");
+                info.width = 3840;
+                info.height = 2160;
+                info.fpsNum = 60000;
+                info.fpsDen = 1001;
+                info.durationSeconds = 95.0;
+                c.info = info;
+                QVERIFY(library->upsert(c).has_value());
+            }
+        }
+        Shared shared;
+        LibraryPage page(&shared);
+        page.resize(1100, 600);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        QTreeView *table = page.table();
+        QCOMPARE(table->model()->rowCount(), 3);
+        // Newest first.
+        QCOMPARE(table->model()->index(0, 0).data().toString(), QStringLiteral("Tue 24 Nov 2026, 10:05"));
+        QCOMPARE(table->model()->index(2, 0).data().toString(), QStringLiteral("Mon 23 Nov 2026, 16:40"));
+        QCOMPARE(table->model()->index(0, 6).data().toString(), QStringLiteral("None"));
+
+        auto *bar = page.findChild<QLabel *>();
+        QVERIFY(bar != nullptr);
+        page.tick(
+            {QStringLiteral("/footage/2026/GX010150.MP4"), QStringLiteral("/footage/2026/GX010151.MP4")});
+        QCOMPARE(table->selectionModel()->selectedRows().size(), 2);
+        QCOMPARE(table->model()->index(0, 0).data(Qt::CheckStateRole).toInt(), int(Qt::Checked));
+        QCOMPARE(table->model()->index(2, 0).data(Qt::CheckStateRole).toInt(), int(Qt::Unchecked));
+        QVERIFY(page.findChildren<QLabel *>().size() > 1);
+        const auto ticked = [&] {
+            for (const QLabel *l : page.findChildren<QLabel *>()) {
+                if (l->text().contains(QLatin1String("ticked"))) {
+                    return l->isVisible() ? l->text() : QStringLiteral("hidden");
+                }
+            }
+            return QString();
+        };
+        QCOMPARE(ticked(), QStringLiteral("2 clips ticked · not timed yet"));
+
+        // A click on a row's box adds it to the ticks, another takes it out.
+        const QModelIndex third = table->model()->index(2, 0);
+        table->scrollTo(third);
+        QStyleOptionViewItem option;
+        option.initFrom(table);
+        option.rect = table->visualRect(third);
+        option.features |= QStyleOptionViewItem::HasCheckIndicator;
+        const QPoint box
+            = table->style()->subElementRect(QStyle::SE_ItemViewItemCheckIndicator, &option, table).center();
+        QTest::mouseClick(table->viewport(), Qt::LeftButton, {}, box);
+        QCOMPARE(page.state().selected.size(), 3);
+        QCOMPARE(ticked(), QStringLiteral("3 clips ticked · not timed yet"));
+        QTest::mouseClick(table->viewport(), Qt::LeftButton, {}, box);
+        QCOMPARE(page.state().selected.size(), 2);
+        // A plain click on the row elsewhere ticks it alone.
+        QTest::mouseClick(
+            table->viewport(), Qt::LeftButton, {}, table->visualRect(table->model()->index(2, 3)).center());
+        QCOMPARE(page.state().selected.size(), 1);
+        QVERIFY(page.state().selected.contains(QStringLiteral("/footage/2026/GX010152.MP4")));
+
+        // Organise → Pick, then the Picks view shows just that clip.
+        QToolButton *organise = nullptr;
+        for (QToolButton *b : page.findChildren<QToolButton *>()) {
+            if (b->text() == QLatin1String("Organise")) {
+                organise = b;
+            }
+        }
+        if (organise == nullptr) {
+            QFAIL("no Organise button");
+        }
+        organise->menu()->actions().at(0)->trigger();
+        QCOMPARE(page.status(), QStringLiteral("Picked 1 clip."));
+        QCOMPARE(page.state().catalog.flags.size(), 1);
+        QCOMPARE(table->model()->index(2, 1).data().toString(), QStringLiteral("★ Pick"));
+        auto *views = page.views()->findChild<QTreeWidget *>();
+        if (views == nullptr) {
+            QFAIL("no views panel");
+        }
+        const auto row = [&](const QString &title) -> QTreeWidgetItem * {
+            const auto found = views->findItems(title, Qt::MatchExactly);
+            return found.isEmpty() ? nullptr : found.first();
+        };
+        QVERIFY(row(QStringLiteral("Picks")) != nullptr);
+        QCOMPARE(row(QStringLiteral("Picks"))->text(1), QStringLiteral("1"));
+        QCOMPARE(row(QStringLiteral("Not timed yet"))->text(1), QStringLiteral("3"));
+        QCOMPARE(row(QStringLiteral("All clips"))->text(1), QStringLiteral("3"));
+        views->setCurrentItem(row(QStringLiteral("Picks")));
+        QCOMPARE(table->model()->rowCount(), 1);
+        // Changing view unticks: nothing hidden is acted on.
+        QVERIFY(page.state().selected.isEmpty());
+        QCOMPARE(ticked(), QStringLiteral("hidden"));
+        page.showView(QStringLiteral("all"));
+        QCOMPARE(table->model()->rowCount(), 3);
+
+        // Ctrl+A in the table ticks every clip shown.
+        table->setFocus();
+        QTest::keyClick(table, Qt::Key_A, Qt::ControlModifier);
+        QCOMPARE(page.state().selected.size(), 3);
+        QCOMPARE(ticked(), QStringLiteral("3 clips ticked · not timed yet"));
+
+        if (const QString shots = qEnvironmentVariable("GHOST_RUN_SCREENSHOTS"); !shots.isEmpty()) {
+            MainWindow window;
+            window.resize(1400, 760);
+            window.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&window));
+            auto *library = window.findChild<LibraryPage *>();
+            library->tick({QStringLiteral("/footage/2026/GX010151.MP4")});
+            QApplication::processEvents();
+            QVERIFY(window.grab().save(shots + QStringLiteral("/library.png")));
+        }
+    }
+
+    void dialogsAskAndAnswer()
+    {
+        using librarypage::TagState;
+        QStringList added;
+        QStringList removed;
+        QDialog *d = dialogs::tags(nullptr, 2,
+            {TagState {QStringLiteral("wet"), true, true}, TagState {QStringLiteral("dry"), false, true}},
+            [&](const QStringList &a, const QStringList &r) {
+                added = a;
+                removed = r;
+            });
+        d->findChild<QLineEdit *>()->setText(QStringLiteral("new, Wet, new"));
+        for (QCheckBox *c : d->findChildren<QCheckBox *>()) {
+            if (c->text() == QLatin1String("wet")) {
+                c->click();
+            }
+            if (c->text() == QLatin1String("dry")) {
+                // Some have it: left part-ticked, it's left alone.
+                QCOMPARE(c->checkState(), Qt::PartiallyChecked);
+            }
+        }
+        d->accept();
+        QCOMPARE(added, QStringList({QStringLiteral("new"), QStringLiteral("Wet")}));
+        QCOMPARE(removed, QStringList({QStringLiteral("wet")}));
+
+        QString picked;
+        d = dialogs::collection(nullptr, {QStringLiteral("Race build-up"), QStringLiteral("Wet days")},
+            [&](const QString &n) { picked = n; });
+        QVERIFY(!d->findChild<QLineEdit *>()->isVisibleTo(d));
+        d->accept();
+        QCOMPARE(picked, QStringLiteral("Race build-up"));
+        d = dialogs::collection(nullptr, {}, [&](const QString &n) { picked = n; });
+        d->findChild<QLineEdit *>()->setText(QStringLiteral("  Ridge  "));
+        d->accept();
+        QCOMPARE(picked, QStringLiteral("Ridge"));
+
+        std::optional<std::pair<QString, library::features::Outcome>> attempt;
+        bool called = false;
+        d = dialogs::feature(nullptr, 1, {QStringLiteral("Road gap")}, [&](auto pick) {
+            called = true;
+            attempt = std::move(pick);
+        });
+        d->findChildren<QComboBox *>().last()->setCurrentIndex(1);
+        d->accept();
+        QVERIFY(called && attempt.has_value());
+        QCOMPARE(attempt->first, QStringLiteral("Road gap"));
+        QVERIFY(attempt->second == library::features::Outcome::Landed);
+
+        bool deleted = false;
+        QString renamed = QStringLiteral("unchanged");
+        d = dialogs::name(
+            nullptr, QStringLiteral("Rename collection"), QString(), QStringLiteral("Old"),
+            [&] { deleted = true; }, [&](const QString &n) { renamed = n; });
+        for (QPushButton *b : d->findChildren<QPushButton *>()) {
+            if (b->text() == QLatin1String("Delete")) {
+                b->click();
+            }
+        }
+        QVERIFY(deleted);
+        QCOMPARE(renamed, QStringLiteral("unchanged"));
+    }
+
+    void coursesAreAddedRenamedAndRunsMoved()
+    {
+        Shared shared;
+        Result<QString> moved = QString();
+        dialogs::moveRuns(
+            &shared, nullptr, {QStringLiteral("r1")}, std::nullopt, [&](Result<QString> r) { moved = r; });
+        QVERIFY(!moved.has_value());
+
+        const QString path = m_home.filePath(QStringLiteral("runs.yaml"));
+        timer::TimerDatabase db;
+        db.courses.push_back({QStringLiteral("lw"), QStringLiteral("Lower Woods"), 1});
+        db.runs.push_back(timer::RunRecord::make(QStringLiteral("r1"), QStringLiteral("lw"),
+            QStringLiteral("2026-09-01"), QStringLiteral("A.MP4"), 30.0,
+            {{QStringLiteral("Start"), 0}, {QStringLiteral("Finish"), 300}}));
+        QVERIFY(db.save(path).has_value());
+        QVERIFY(shared.update([&](library::AppSettings &s) { s.runDatabase = path; }).has_value());
+
+        QSignalSpy runs(&shared, &Shared::changed);
+        Result<std::pair<QString, QString>> added = std::pair<QString, QString>();
+        dialogs::newCourse(&shared, nullptr, [&](auto r) { added = r; });
+        QDialog *d = openDialog();
+        if (d == nullptr) {
+            QFAIL("no New course dialog");
+        }
+        d->findChild<QLineEdit *>()->setText(QStringLiteral("Ridge"));
+        d->findChild<QSpinBox *>()->setValue(1);
+        d->accept();
+        QVERIFY2(added.has_value(), qPrintable(added ? QString() : added.error().message));
+        QVERIFY(added->second.startsWith(QStringLiteral("Added Ridge.")));
+        QVERIFY(std::ranges::any_of(
+            runs, [](const QList<QVariant> &a) { return a.at(0).value<Change>() == Change::Runs; }));
+
+        Result<QString> result = QString();
+        dialogs::renameCourse(
+            &shared, nullptr, added->first, QStringLiteral("Ridge"), [&](auto r) { result = r; });
+        d = openDialog();
+        d->findChild<QLineEdit *>()->setText(QStringLiteral("Ridge Road"));
+        d->accept();
+        QVERIFY(result.has_value());
+        QVERIFY(result->startsWith(QStringLiteral("Renamed to Ridge Road.")));
+
+        dialogs::moveRuns(
+            &shared, nullptr, {QStringLiteral("r1")}, QStringLiteral("lw"), [&](auto r) { result = r; });
+        d = openDialog();
+        QCOMPARE(d->findChild<QComboBox *>()->currentText(), QStringLiteral("Ridge Road (1 sector)"));
+        d->accept();
+        QVERIFY2(result.has_value(), qPrintable(result ? QString() : result.error().message));
+        QVERIFY(result->startsWith(QStringLiteral("Moved 1 run to Ridge Road (1 sector).")));
+        const auto after = timer::TimerDatabase::load(path);
+        QVERIFY(after.has_value());
+        QCOMPARE(after->runs.at(0).courseId, added->first);
+        QVERIFY(shared.update([&](library::AppSettings &s) { s.runDatabase.reset(); }).has_value());
     }
 
     void backgroundWorkReportsOnTheUiThread()

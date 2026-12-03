@@ -11,6 +11,7 @@ endfunction()
 
 ghostrun_test(test_version LIBS ghostrun_base)
 ghostrun_test(test_mainwindow LIBS ghostrun_app)
+ghostrun_test(test_library_page LIBS ghostrun_app)
 ghostrun_test(test_timer LIBS ghostrun_timer)
 ghostrun_test(test_rtimer LIBS ghostrun_cli)
 ghostrun_test(test_render LIBS ghostrun_render Qt6::Gui)
