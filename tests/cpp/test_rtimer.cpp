@@ -22,8 +22,9 @@ class TestRtimer : public QObject {
         static int n = 0;
         const QString path = m_dir.filePath(QStringLiteral("m%1.csv").arg(n++));
         QFile f(path);
-        f.open(QIODevice::WriteOnly);
-        f.write(body);
+        if (f.open(QIODevice::WriteOnly)) {
+            f.write(body);
+        }
         return path;
     }
 
