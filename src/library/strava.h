@@ -3,8 +3,8 @@
 // Strava (was crates/library/src/strava.rs, decision 0005): matching a
 // clip's recording time to an activity's per-second streams says where and
 // how fast it was filmed. This is the catalog's half: activities, streams
-// and segment efforts as stored, what they say about clips and courses.
-// Signing in and syncing come with step 8 (#109).
+// and segment efforts as stored, what they say about clips and courses;
+// and signing in to Strava and syncing from it.
 //
 // Times are the clock where the ride was (what cameras record), kept as
 // QDateTimes in UTC with no zone meant, like chrono's NaiveDateTime.
@@ -16,7 +16,9 @@
 #include <QDateTime>
 #include <QHash>
 #include <QString>
+#include <chrono>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <utility>
@@ -24,6 +26,11 @@
 
 namespace ghostrun::library::strava {
 
+/// Strava's address; tests point the client at a stand-in.
+inline constexpr const char *StravaBase = "https://www.strava.com";
+/// Activities fetched in detail (streams and segment efforts) per sync at
+/// most: two requests each, against Strava's 100 per 15 minutes.
+inline constexpr std::size_t DetailBudget = 30;
 /// How far a clip may start outside an activity and still be matched to it.
 inline constexpr std::int64_t SlackSeconds = 120;
 /// How close a clip must pass a course's start for the course to be suggested.
@@ -159,5 +166,78 @@ Result<std::optional<Streams>> streams(Library &library, std::int64_t activity);
 Result<Index> index(Library &library);
 /// Forgets everything synced from Strava.
 Result<void> clear(Library &library);
+
+// ---- Signing in and syncing ----
+
+/// What signing in gave: kept in `tokensPath()`, readable by the owner only.
+struct Tokens {
+    QString clientId;
+    QString clientSecret;
+    QString accessToken;
+    QString refreshToken;
+    /// Unix seconds.
+    std::int64_t expiresAt = 0;
+    /// Who connected: their name, for Settings.
+    QString athlete;
+
+    static Result<std::optional<Tokens>> load(const QString &path);
+    /// Saves them readable by the owner only.
+    Result<void> save(const QString &path) const;
+    bool operator==(const Tokens &) const = default;
+};
+
+/// Where the tokens are kept.
+QString tokensPath();
+/// The page that asks the owner to let Ghost Run read their activities.
+QString authorizeUrl(const QString &base, const QString &clientId, const QString &redirect);
+/// Connects: opens Strava's page (`open`) with a redirect back to a port on
+/// this machine, waits up to `timeout` for the code, and trades it for tokens.
+Result<Tokens> connect(const QString &base, const QString &clientId, const QString &clientSecret,
+    std::chrono::milliseconds timeout, const std::function<void(const QString &url)> &open);
+
+/// Requests made as the connected owner; tokens are refreshed (and saved:
+/// Strava hands out a new refresh token) when they've run out.
+class Client {
+public:
+    /// The client for the tokens saved at `path`, if connected.
+    static Result<std::optional<Client>> open(const QString &base, const QString &path);
+
+    /// Strava's 15-minute limit and usage, from the last answer.
+    std::optional<std::pair<std::uint32_t, std::uint32_t>> usage;
+
+    /// Lets go of Strava's access, then forgets the tokens.
+    Result<void> disconnect();
+    [[nodiscard]] const QString &athlete() const { return m_tokens.athlete; }
+
+    /// A GET of `/api/v3{path}`, as JSON.
+    Result<Json> get(const QString &path);
+    /// Whether there's room for another activity's details (two requests)
+    /// in Strava's 15-minute limit.
+    [[nodiscard]] bool room() const;
+
+private:
+    Result<QString> token();
+
+    QString m_base;
+    Tokens m_tokens;
+    QString m_path;
+};
+
+/// What a sync did.
+struct SyncReport {
+    std::size_t newActivities = 0;
+    std::size_t detailed = 0;
+    /// Activities with clips still waiting for their details (the rate limit
+    /// or the budget ran out): the next sync carries on.
+    std::size_t waiting = 0;
+
+    [[nodiscard]] QString text() const;
+    bool operator==(const SyncReport &) const = default;
+};
+
+/// Brings the catalog up to date: new activities listed, then the streams
+/// and segment efforts of activities that have clips, newest first, as far
+/// as `budget` and Strava's rate limit allow.
+Result<SyncReport> sync(Library &library, Client &client, const std::vector<Clip> &clips, std::size_t budget);
 
 } // namespace ghostrun::library::strava

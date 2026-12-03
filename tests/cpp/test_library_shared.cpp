@@ -1,15 +1,15 @@
-// The shared catalog's tests, ported from crates/library/src/shared.rs
-// (decision 0010, step 8). Those that need a Postgres server read a libpq
-// connection string for a user that may create databases from
-// GHOST_RUN_TEST_POSTGRES (`host=localhost port=5432 user=postgres
-// password=postgres`); without it they're skipped, unless REQUIRE_POSTGRES
-// is set (CI).
+// The shared catalog's and Resolve's database's tests, ported from
+// crates/library/src/{shared,resolve_db}.rs (decision 0010, step 8). Those that need a Postgres server read a
+// libpq connection string for a user that may create databases from GHOST_RUN_TEST_POSTGRES (`host=localhost
+// port=5432 user=postgres password=postgres`); without it they're skipped, unless REQUIRE_POSTGRES is set
+// (CI).
 
 #include "base/sqlite.h"
 #include "ingest/paths.h"
 #include "library/features.h"
 #include "library/organise.h"
 #include "library/pg.h"
+#include "library/resolve_db.h"
 #include "library/shared.h"
 #include "library/store.h"
 #include "library/strava.h"
@@ -92,6 +92,102 @@ QStringList pathsOf(Library &lib)
         out << c.path;
     }
     return out;
+}
+
+struct ResolveItem {
+    bool video;
+    const char *path;
+    std::int64_t first;
+    std::int64_t frames;
+    std::int64_t start;
+};
+struct ResolveTimeline {
+    const char *name;
+    std::vector<ResolveItem> items;
+};
+struct ResolveProject {
+    const char *name;
+    std::int64_t modified;
+    std::vector<ResolveTimeline> timelines;
+};
+
+/// Makes the tables `resolvedb::read` reads in an empty database, laid out
+/// as the owner's Resolve's (only the columns used, and a few others), and
+/// fills them the way it does: `Sm2Timeline.SM_Project_id` empty, each
+/// timeline found through its media pool item's bin, alternately a root bin
+/// naming its pool by `Sm2MediaPool_id` and a nested one by `MediaPool`
+/// only, and every other project's pool not naming the project.
+void fillResolve(const pg::Connection &conn, const std::vector<ResolveProject> &projects)
+{
+    must(conn.batch(QStringLiteral(
+        "CREATE TABLE \"SM_Project\" (\"SM_Project_id\" uuid PRIMARY KEY, \"ProjectName\" varchar,\n"
+        "  \"LastModTimeInSecs\" bigint, \"LockId\" uuid, \"MediaPool\" uuid);\n"
+        "CREATE TABLE \"Sm2MediaPool\" (\"Sm2MediaPool_id\" uuid PRIMARY KEY, \"SM_Project_id\" uuid, "
+        "\"RootFolder\" uuid);\n"
+        "CREATE TABLE \"Sm2MpFolder\" (\"Sm2MpFolder_id\" uuid PRIMARY KEY, \"MediaPool\" uuid, "
+        "\"Sm2MediaPool_id\" uuid,\n"
+        "  \"Sm2MpFolder_Owner_id\" uuid);\n"
+        "CREATE TABLE \"Sm2MpMedia\" (\"Sm2MpMedia_id\" uuid PRIMARY KEY, \"Sm2MpFolder_id\" uuid);\n"
+        "CREATE TABLE \"Sm2Timeline\" (\"Sm2Timeline_id\" uuid PRIMARY KEY, \"Name\" varchar, "
+        "\"SM_Project_id\" uuid,\n"
+        "  \"ModTimeInSecs\" bigint, \"CreateTimeInSecs\" bigint, \"Sm2MpMedia_id\" uuid);\n"
+        "CREATE TABLE \"Sm2Sequence\" (\"Sm2Sequence_id\" uuid PRIMARY KEY, \"Sm2Timeline_id\" uuid, "
+        "\"FrameRate\" bytea);\n"
+        "CREATE TABLE \"Sm2TiTrack\" (\"Sm2TiTrack_id\" uuid PRIMARY KEY, \"Type\" integer, \"Sequence\" "
+        "uuid,\n"
+        "  \"UserDefinedName\" varchar);\n"
+        "CREATE TABLE \"Sm2TiItem\" (\"Sm2TiItem_id\" uuid PRIMARY KEY, \"Name\" varchar, \"MediaFilePath\" "
+        "varchar,\n"
+        "  \"In\" varchar, \"Start\" varchar, \"Duration\" varchar, \"Sm2TiTrack_id\" uuid, \"MarkersBA\" "
+        "bytea);")));
+    int n = 0;
+    const auto id
+        = [&] { return QStringLiteral("00000000-0000-0000-0000-%1").arg(++n, 12, 10, QLatin1Char('0')); };
+    const auto exec = [&](const char *sql, const std::vector<pg::Value> &params) {
+        must(conn.exec(QString::fromUtf8(sql), params));
+    };
+    for (std::size_t p = 0; p < projects.size(); ++p) {
+        const auto &project = projects[p];
+        const QString pid = id();
+        const QString pool = id();
+        const QString root = id();
+        const QString bin = id();
+        exec("INSERT INTO \"SM_Project\" VALUES ($1::text::uuid, $2, $3, NULL, $4::text::uuid)",
+            {pid, QString::fromUtf8(project.name), project.modified, pool});
+        const pg::Value owner = p % 2 == 0 ? pg::Value(pid) : pg::Value(nullptr);
+        exec("INSERT INTO \"Sm2MediaPool\" VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid)",
+            {pool, owner, root});
+        exec("INSERT INTO \"Sm2MpFolder\" VALUES ($1::text::uuid, $3::text::uuid, $3::text::uuid, NULL),\n"
+             "  ($2::text::uuid, $3::text::uuid, NULL, $1::text::uuid)",
+            {root, bin, pool});
+        for (std::size_t k = 0; k < project.timelines.size(); ++k) {
+            const auto &timeline = project.timelines[k];
+            const QString tid = id();
+            const QString sid = id();
+            const QString media = id();
+            exec("INSERT INTO \"Sm2MpMedia\" VALUES ($1::text::uuid, $2::text::uuid)",
+                {media, k % 2 == 0 ? root : bin});
+            exec("INSERT INTO \"Sm2Timeline\" VALUES ($1::text::uuid, $2, NULL, $3, 0, $4::text::uuid)",
+                {tid, QString::fromUtf8(timeline.name), project.modified, media});
+            exec("INSERT INTO \"Sm2Sequence\" VALUES ($1::text::uuid, $2::text::uuid, NULL)", {sid, tid});
+            const QString v = id();
+            const QString a = id();
+            for (const auto &[track, kind] : {std::pair(v, 0), std::pair(a, 1)}) {
+                exec("INSERT INTO \"Sm2TiTrack\" VALUES ($1::text::uuid, $2, $3::text::uuid, '')",
+                    {track, std::int64_t {kind}, sid});
+            }
+            for (const ResolveItem &i : timeline.items) {
+                exec("INSERT INTO \"Sm2TiItem\" VALUES ($1::text::uuid, 'x', $2, $3, $4, $5, $6::text::uuid, "
+                     "NULL)",
+                    {id(), QString::fromUtf8(i.path), QString::number(i.first), QString::number(i.start),
+                        QString::number(i.frames), i.video ? v : a});
+            }
+        }
+    }
+    // A title or generator: no file.
+    must(conn.batch(QStringLiteral(
+        "INSERT INTO \"Sm2TiItem\" (\"Sm2TiItem_id\", \"Name\", \"MediaFilePath\", \"Sm2TiTrack_id\")\n"
+        "SELECT gen_random_uuid(), 'Text+', '', \"Sm2TiTrack_id\" FROM \"Sm2TiTrack\" LIMIT 1")));
 }
 
 } // namespace
@@ -470,6 +566,122 @@ private slots:
         QCOMPARE(must(own.target(QStringLiteral("c"))), std::optional(98.0));
         QCOMPARE(must(videos::videos(own)).size(), std::size_t {2});
         must(organise::addTag(own, {QStringLiteral("a.mp4.10")}, QStringLiteral("after")));
+    }
+
+    // ---- Resolve's database (was resolve_db.rs's tests) ----
+
+    void readsProjectsTimelinesAndTheirFiles()
+    {
+        NEED_POSTGRES(cfg, "resolve_read");
+        const auto conn = must(pg::Connection::connect(cfg->params()));
+        fillResolve(conn,
+            {{"Old edit", 100, {{"Timeline 1", {{true, "/old/GX010001.MP4", 0, 50, 86400}}}}},
+                {"Lower A-line", 200,
+                    {{"YouTube",
+                         {{true, "/f/b.MP4.mov", 10, 20, 86420}, {true, "/f/a.MP4.mov", 262, 33, 86400},
+                             {false, "/f/a.MP4.mov", 262, 33, 86400},
+                             {false, "/music/song.wav", 0, 900, 86400}}},
+                        {"Empty", {}}}}});
+        const auto projects = must(resolvedb::read(*cfg));
+        QStringList names;
+        for (const auto &p : projects) {
+            names << p.name;
+        }
+        QCOMPARE(names, QStringList({QStringLiteral("Lower A-line"), QStringLiteral("Old edit")}));
+        const auto youtube = std::ranges::find_if(projects[0].timelines,
+            [](const resolvedb::Timeline &t) { return t.name == QLatin1String("YouTube"); });
+        QVERIFY(youtube != projects[0].timelines.end());
+        QCOMPARE(youtube->files(),
+            QStringList({QStringLiteral("/f/a.MP4.mov"), QStringLiteral("/f/b.MP4.mov"),
+                QStringLiteral("/music/song.wav")}));
+        const auto on = youtube->onTimeline();
+        QCOMPARE(on.size(), std::size_t {2});
+        QCOMPARE(on[0].path, QStringLiteral("/f/a.MP4.mov"));
+        QCOMPARE(on[0].firstFrame, std::int64_t {262});
+        QCOMPARE(on[0].frames, std::int64_t {33});
+        QCOMPARE(on[1].path, QStringLiteral("/f/b.MP4.mov"));
+        QCOMPARE(on[1].firstFrame, std::int64_t {10});
+        QCOMPARE(on[1].frames, std::int64_t {20});
+        QVERIFY(std::ranges::any_of(projects[0].timelines, [](const resolvedb::Timeline &t) {
+            return t.name == QLatin1String("Empty") && t.items.empty();
+        }));
+        QCOMPARE(projects[1].modified, std::optional<std::int64_t>(100));
+        // Each timeline found through its media pool: a root bin and a
+        // nested one, a pool naming its project and one that doesn't.
+        QCOMPARE(projects[0].timelines.size(), std::size_t {2});
+        QCOMPARE(projects[1].timelines.size(), std::size_t {1});
+    }
+
+    void saysWhatIsMissingFromAnUnexpectedLayout()
+    {
+        NEED_POSTGRES(cfg, "resolve_layout");
+        const auto conn = must(pg::Connection::connect(cfg->params()));
+        must(conn.batch(
+            QStringLiteral("CREATE TABLE \"SM_Project\" (\"SM_Project_id\" uuid, \"ProjectName\" varchar)")));
+        const auto e = resolvedb::read(*cfg);
+        QVERIFY(!e);
+        QVERIFY2(e.error().message.contains(QStringLiteral("SM_Project.LastModTimeInSecs")),
+            qPrintable(e.error().message));
+        QVERIFY2(e.error().message.contains(QStringLiteral("Sm2TiItem")), qPrintable(e.error().message));
+    }
+
+    void findsResolveDatabases()
+    {
+        NEED_POSTGRES(cfg, "resolve_find");
+        const auto other = database("resolve_find_other");
+        const auto conn = must(pg::Connection::connect(other->params()));
+        fillResolve(conn, {});
+        const auto found = must(resolvedb::databases(*cfg));
+        QVERIFY2(found.contains(other->database), qPrintable(found.join(u',')));
+        QVERIFY(!found.contains(cfg->database));
+        QCOMPARE(must(resolvedb::pick(*cfg, QStringLiteral(" named "))).database, QStringLiteral("named"));
+    }
+
+    void matchesFilesToClipsWithoutTheFileSystem()
+    {
+        Roots roots;
+        roots.nas = QStringLiteral("/nas/footage");
+        roots.nasOnline = true;
+        roots.local = QStringLiteral("/home/me/footage");
+        const auto sized = [](const char *path) {
+            Clip c;
+            c.path = QString::fromUtf8(path);
+            c.size = 100;
+            return c;
+        };
+        const std::vector<Clip> clips {sized("/nas/footage/2026/2026-06-16/GX010042.MP4"),
+            sized("/nas/footage/2026/2026-06-17/GX010001.MP4"),
+            sized("/nas/footage/2026/2026-06-18/GX010001.MP4"), sized("/home/me/other/solo.mp4")};
+        const resolvedb::Matcher m(clips, roots);
+        const QString copy = *roots.localCopy(clips[0].path);
+        QCOMPARE(m.find(copy)->path, clips[0].path);
+        QCOMPARE(m.find(clips[0].path)->path, clips[0].path);
+        // Under an old name: the camera name, when only one clip has it.
+        QCOMPARE(m.find(QStringLiteral("/old/DATE/UUID/clips/f-~47~58010042.MP4.mov"))->path, clips[0].path);
+        // Two clips share the name: no guess.
+        QVERIFY(m.find(QStringLiteral("/old/GX010001.MP4")) == nullptr);
+
+        resolvedb::Timeline timeline;
+        timeline.name = QStringLiteral("t");
+        for (const QString &p : {copy, QStringLiteral("/home/me/other/solo.mp4"),
+                 QStringLiteral("/old/GX010001.MP4"), QStringLiteral("/home/me/footage/x.overlay.mov")}) {
+            timeline.items.push_back({p, true, 0, 1});
+        }
+        const auto f = resolvedb::footage(
+            timeline, m, [](const QString &p) { return p == QLatin1String("/home/me/other/solo.mp4"); });
+        QVERIFY(f == resolvedb::Footage({3, 1, 1, 0, 1}));
+        QCOMPARE(f.text(), QStringLiteral("1 on the NAS · 1 missing"));
+        QVERIFY(!f.ready());
+
+        const std::vector<resolvedb::Project> projects {
+            {QStringLiteral("Now"), 1000, {timeline}},
+            {QStringLiteral("Long ago"), 10, {timeline}},
+            {QStringLiteral("Published"), 1000, {timeline}},
+        };
+        const auto used
+            = resolvedb::inUse(projects, m, 500, {{QStringLiteral("Published"), QStringLiteral("t")}});
+        QCOMPARE(used.at(organise::key(clips[0])), QStringList({QStringLiteral("Now")}));
+        QCOMPARE(used.size(), std::size_t {2});
     }
 };
 

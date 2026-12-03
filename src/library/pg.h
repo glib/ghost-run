@@ -37,6 +37,8 @@ struct Params {
     QString password;
     /// How long connecting may take.
     std::chrono::seconds connectTimeout {3};
+    /// What the server lists the session as.
+    QString applicationName = QStringLiteral("ghost-run");
 };
 
 class Connection {
