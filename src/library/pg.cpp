@@ -82,10 +82,11 @@ Result<Connection> Connection::connect(const Params &params)
     const QByteArray user = params.user.toUtf8();
     const QByteArray password = params.password.toUtf8();
     const QByteArray timeout = QByteArray::number(static_cast<qlonglong>(params.connectTimeout.count()));
+    const QByteArray application = params.applicationName.toUtf8();
     const char *keys[] = {"host", "port", "dbname", "user", "password", "application_name", "connect_timeout",
         "keepalives", "keepalives_idle", "sslmode", nullptr};
     const char *values[] = {host.constData(), port.constData(), db.constData(), user.constData(),
-        password.constData(), "ghost-run", timeout.constData(), "1", "60", "disable", nullptr};
+        password.constData(), application.constData(), timeout.constData(), "1", "60", "disable", nullptr};
     Connection c(PQconnectdbParams(keys, values, 0));
     if (c.m_conn == nullptr) {
         return fail(QStringLiteral("out of memory"));

@@ -7,9 +7,9 @@ find_package(PostgreSQL REQUIRED)
 add_library(ghostrun_library STATIC
   backup.cpp catalog_backup.cpp db.cpp footage.cpp machine.cpp overlays.cpp power.cpp preview.cpp probe.cpp
   proxy.cpp scan.cpp settings.cpp store.cpp ffmpeg.cpp frames.cpp hydrate.cpp thumbs.cpp
-  auto.cpp features.cpp organise.cpp relink.cpp strava.cpp videos.cpp brand.cpp kinds.cpp pg.cpp shared.cpp)
+  auto.cpp features.cpp organise.cpp relink.cpp strava.cpp videos.cpp brand.cpp kinds.cpp pg.cpp shared.cpp resolve_db.cpp http.cpp strava_sync.cpp update.cpp)
 target_include_directories(ghostrun_library PUBLIC ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(ghostrun_library PUBLIC ghostrun_ingest ghostrun_timer ghostrun_align ghostrun_base Qt6::Core
+target_link_libraries(ghostrun_library PUBLIC ghostrun_ingest ghostrun_timer ghostrun_align ghostrun_base Qt6::Core Qt6::Network
                       PRIVATE $<IF:$<TARGET_EXISTS:SQLite3::SQLite3>,SQLite3::SQLite3,SQLite::SQLite3> PostgreSQL::PostgreSQL)
 
 # The built-in video kinds (kinds/*.toml), compiled in as text.

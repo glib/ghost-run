@@ -22,7 +22,7 @@ if(GHOST_RUN_SANITIZE)
 endif()
 
 # Qt 6.8: the oldest of Debian 13 and Fedora 44.
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Svg Widgets Test)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Network Svg Widgets Test)
 set(CMAKE_AUTOMOC ON)
 find_package(ECM 6 REQUIRED NO_MODULE)
 list(APPEND CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
