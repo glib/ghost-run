@@ -5,6 +5,7 @@
 #include "app/librarypage.h"
 #include "app/settingsdialog.h"
 #include "app/shared.h"
+#include "app/timepage.h"
 
 #include <KActionCollection>
 #include <KMessageWidget>
@@ -101,8 +102,14 @@ MainWindow::MainWindow(QWidget *parent)
     split->setCollapsible(1, false);
     setCentralWidget(split);
 
-    m_library = new LibraryPage(m_shared, this);
-    setPage(QStringLiteral("library"), m_library);
+    // The Time page opens over the Library, with a back button to return.
+    m_libraryNav = new QStackedWidget(this);
+    m_library = new LibraryPage(m_shared, m_libraryNav);
+    m_time = new TimePage(m_shared, m_libraryNav);
+    m_libraryNav->addWidget(m_library);
+    m_libraryNav->addWidget(m_time);
+    connect(m_time, &TimePage::back, this, [this] { m_libraryNav->setCurrentWidget(m_library); });
+    setPage(QStringLiteral("library"), m_libraryNav);
     setLibraryViews(m_library->views());
 
     m_drawer = new JobsDrawer(m_shared, this);
@@ -126,8 +133,12 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_shared, &Shared::changed, this, [this](Change change) {
         switch (change) {
         case Change::TimeClip:
+            selectPage(QStringLiteral("library"));
+            m_libraryNav->setCurrentWidget(m_time);
+            break;
         case Change::ShowLibrary:
             selectPage(QStringLiteral("library"));
+            m_libraryNav->setCurrentWidget(m_library);
             break;
         case Change::ShowVideo:
             selectPage(QStringLiteral("videos"));

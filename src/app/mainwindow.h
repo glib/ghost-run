@@ -23,6 +23,7 @@ namespace ghostrun::app {
 
 class JobsDrawer;
 class LibraryPage;
+class TimePage;
 class Shared;
 
 class MainWindow : public KXmlGuiWindow {
@@ -69,6 +70,9 @@ private:
     QWidget *m_views = nullptr;
     QWidget *m_viewsSlot = nullptr;
     LibraryPage *m_library = nullptr;
+    TimePage *m_time = nullptr;
+    /// The Library, with the Time page over it while a clip is timed.
+    QStackedWidget *m_libraryNav = nullptr;
     QStackedWidget *m_stack = nullptr;
     QToolButton *m_jobsButton = nullptr;
     QLabel *m_activity = nullptr;
