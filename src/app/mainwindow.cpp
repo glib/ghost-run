@@ -328,14 +328,13 @@ QString MainWindow::activity() const
 
 void MainWindow::openSettings()
 {
-    if (m_settings != nullptr) {
+    if (!m_settings.isNull()) {
         m_settings->raise();
         m_settings->activateWindow();
         return;
     }
     auto *dialog = new SettingsDialog(m_shared, this);
     m_settings = dialog;
-    connect(dialog, &QObject::destroyed, this, [this] { m_settings = nullptr; });
     dialog->show();
 }
 

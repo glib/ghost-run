@@ -9,6 +9,7 @@
 // steps 10–15 of decision 0010; until then each is a placeholder.
 
 #include <KXmlGuiWindow>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 
@@ -71,7 +72,8 @@ private:
     QLabel *m_activity = nullptr;
     QDockWidget *m_dock = nullptr;
     JobsDrawer *m_drawer = nullptr;
-    QWidget *m_settings = nullptr;
+    /// Clears itself when the dialog closes.
+    QPointer<QWidget> m_settings;
 };
 
 } // namespace ghostrun::app
