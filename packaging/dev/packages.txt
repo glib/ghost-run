@@ -17,7 +17,11 @@ yaml-cpp-devel
 tomlplusplus-devel
 sqlite-devel
 libpq-devel
+# Overlay glyphs (src/render/frame.cpp).
+freetype-devel
 libasan
 libubsan
 # scripts/golden.sh compares with diff (the rtimer_golden test).
 diffutils
+# The render tests encode a short overlay (Fedora's build has ProRes).
+ffmpeg-free
