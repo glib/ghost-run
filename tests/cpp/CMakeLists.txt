@@ -6,11 +6,18 @@ function(ghostrun_test name)
   add_executable(${name} ${name}.cpp)
   target_link_libraries(${name} PRIVATE Qt6::Test ${T_LIBS})
   add_test(NAME ${name} COMMAND ${name})
-  set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;TZ=America/Vancouver;LC_ALL=C.UTF-8")
+  set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;TZ=America/Vancouver;LC_ALL=C.UTF-8;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/lsan.supp")
 endfunction()
 
 ghostrun_test(test_version LIBS ghostrun_base)
 ghostrun_test(test_mainwindow LIBS ghostrun_app)
+ghostrun_test(test_timer LIBS ghostrun_timer)
+ghostrun_test(test_rtimer LIBS ghostrun_cli)
+
+# rtimer-next against the transcript the Rust and Python tools produced
+# (decision 0010: the Rust code is the reference until the switch).
+add_test(NAME rtimer_golden COMMAND ${CMAKE_SOURCE_DIR}/scripts/golden.sh --check)
+set_tests_properties(rtimer_golden PROPERTIES ENVIRONMENT "RTIMER=$<TARGET_FILE:rtimer>;LC_ALL=C.UTF-8")
 
 # The app itself starts and says its version.
 add_test(NAME app_version COMMAND ghost-run-app --version)

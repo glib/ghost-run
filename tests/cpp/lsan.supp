@@ -1,0 +1,3 @@
+# Leaks inside system libraries, not Ghost Run's code. Debian 13's KConfig
+# keeps an allocation it never frees (Fedora's doesn't).
+leak:libKF6ConfigCore.so

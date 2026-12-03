@@ -1,11 +1,14 @@
 # Lint for the C++ code (decision 0010): stands in for clippy. Kept to checks
 # that find bugs; style is clang-format's job.
+# Turned off: throwing-static-initialization (Qt's static meta-objects and
+# resources trip it everywhere); unchecked-optional-access (flags every `*opt`
+# the code has already shown is set, which clippy allows as unwrap).
 Checks: >
   -*,
   bugprone-*,
   -bugprone-easily-swappable-parameters,
-  # Qt's static meta-objects and resources trip it everywhere.
   -bugprone-throwing-static-initialization,
+  -bugprone-unchecked-optional-access,
   clang-analyzer-*,
   concurrency-*,
   cppcoreguidelines-slicing,
