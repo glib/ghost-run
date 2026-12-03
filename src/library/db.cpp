@@ -188,9 +188,44 @@ Result<Db> Db::sqliteReadOnly(const QString &path, const QString &why)
     return out;
 }
 
+Db Db::postgres(pg::Connection conn, pg::Pool *pool, QString key)
+{
+    Db out;
+    out.m_pg = std::move(conn);
+    out.m_pool = pool;
+    out.m_key = std::move(key);
+    return out;
+}
+
+Db::~Db()
+{
+    // ROLLBACK outside a transaction is only a warning: it checks the
+    // connection still works, and ends anything left open.
+    if (m_pg && m_pool != nullptr && m_pg->isOpen() && m_pg->batch(QStringLiteral("ROLLBACK"))) {
+        m_pool->put(m_key, std::move(*m_pg));
+    }
+}
+
 Result<sqlite::Database *> Db::sqliteConn()
 {
+    if (m_pg) {
+        return fail(QStringLiteral("the catalog is on Postgres"));
+    }
     return &m_db;
+}
+
+Result<pg::Result_> Db::pgExec(const QString &sql, const std::vector<Param> &params)
+{
+    std::vector<pg::Value> values;
+    values.reserve(params.size());
+    for (const Param &p : params) {
+        std::visit([&](const auto &v) { values.emplace_back(v); }, p.value());
+    }
+    auto r = m_pg->exec(sql, values);
+    if (!r) {
+        return std::unexpected(context(r.error(), sqlContext(sql)));
+    }
+    return r;
 }
 
 Result<void> Db::writable() const
@@ -203,6 +238,9 @@ Result<void> Db::writable() const
 
 Result<void> Db::batch(const QString &sql)
 {
+    if (m_pg) {
+        return m_pg->batch(sql);
+    }
     return m_db.exec(sql);
 }
 
@@ -228,6 +266,10 @@ Result<std::int64_t> Db::execute(const QString &sql, const std::vector<Param> &p
     if (auto w = writable(); !w) {
         return std::unexpected(w.error());
     }
+    if (m_pg) {
+        GR_LET(r, pgExec(sql, params));
+        return r.changed;
+    }
     auto stmt = prepare(sql, params);
     if (!stmt) {
         return std::unexpected(stmt.error());
@@ -250,6 +292,15 @@ Result<std::vector<Row>> Db::query(const QString &sql, const std::vector<Param> 
         if (auto w = writable(); !w) {
             return std::unexpected(w.error());
         }
+    }
+    if (m_pg) {
+        GR_LET(r, pgExec(sql, params));
+        std::vector<Row> rows;
+        rows.reserve(r.rows.size());
+        for (auto &values : r.rows) {
+            rows.emplace_back(std::move(values));
+        }
+        return rows;
     }
     auto stmt = prepare(sql, params);
     if (!stmt) {

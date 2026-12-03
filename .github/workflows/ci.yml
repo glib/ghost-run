@@ -139,9 +139,20 @@ jobs:
     name: C++ (format, tests, clang-tidy, sanitizers)
     runs-on: ubuntu-latest
     container: registry.fedoraproject.org/fedora:${{ vars.RELEASE_FEDORA || '44' }}
+    # The shared catalog's tests (test_library_shared), as the Rust job's.
+    # The job runs in a container, so the server is reached by its name.
+    services:
+      postgres:
+        image: postgres:13
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       TZ: America/Vancouver
       REQUIRE_X264: "1"
+      REQUIRE_POSTGRES: "1"
+      GHOST_RUN_TEST_POSTGRES: host=postgres port=5432 user=postgres password=postgres
     steps:
       - name: Install git
         timeout-minutes: 5

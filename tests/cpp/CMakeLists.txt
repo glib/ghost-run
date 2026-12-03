@@ -44,3 +44,4 @@ set_tests_properties(app_version PROPERTIES
 ghostrun_test(test_library_media LIBS ghostrun_cards)
 target_compile_definitions(test_library_media PRIVATE GHOSTRUN_ROOT="${CMAKE_SOURCE_DIR}")
 set_tests_properties(test_library_media PROPERTIES TIMEOUT 600)
+ghostrun_test(test_library_shared LIBS ghostrun_library)
