@@ -15,6 +15,7 @@
 #include <KColorScheme>
 #include <KMessageWidget>
 #include <QAction>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCursor>
@@ -225,11 +226,60 @@ void ClipDelegate::initStyleOption(QStyleOptionViewItem *option, const QModelInd
 {
     QStyledItemDelegate::initStyleOption(option, index);
     if (index.column() == 0) {
-        // When it was (or its ride's name) over the file name.
-        option->text += QLatin1Char('\n') + index.data(ClipModel::FileNameRole).toString();
         option->decorationSize = ClipModel::ThumbSize;
-        option->textElideMode = Qt::ElideMiddle;
     }
+}
+
+void ClipDelegate::paint(
+    QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const
+{
+    if (index.column() != 0) {
+        QStyledItemDelegate::paint(painter, option, index);
+        return;
+    }
+    // When it was (or its ride's name) over the file name: the style draws
+    // the row, the box and the thumbnail, and the two lines go in its text's
+    // place.
+    QStyleOptionViewItem o = option;
+    initStyleOption(&o, index);
+    const QString title = o.text;
+    o.text.clear();
+    const QWidget *widget = o.widget;
+    QStyle *style = widget != nullptr ? widget->style() : QApplication::style();
+    style->drawControl(QStyle::CE_ItemViewItem, &o, painter, widget);
+    const QRect text = style->subElementRect(QStyle::SE_ItemViewItemText, &o, widget).adjusted(4, 0, -4, 0);
+    const bool selected = (o.state & QStyle::State_Selected) != 0;
+    const QPalette::ColorGroup group
+        = (o.state & QStyle::State_Enabled) != 0 ? QPalette::Normal : QPalette::Disabled;
+    const QColor ink = o.palette.color(group, selected ? QPalette::HighlightedText : QPalette::Text);
+    QFont small = o.font;
+    small.setPointSizeF(small.pointSizeF() * 0.85);
+    const QFontMetrics big(o.font);
+    const QFontMetrics little(small);
+    const int top = text.top() + (text.height() - big.height() - little.height()) / 2;
+    painter->save();
+    painter->setPen(ink);
+    painter->setFont(o.font);
+    painter->drawText(QRect(text.left(), top, text.width(), big.height()), Qt::AlignLeft | Qt::AlignVCenter,
+        big.elidedText(title, Qt::ElideRight, text.width()));
+    QColor dim = ink;
+    dim.setAlphaF(0.7F);
+    painter->setPen(dim);
+    painter->setFont(small);
+    painter->drawText(QRect(text.left(), top + big.height(), text.width(), little.height()),
+        Qt::AlignLeft | Qt::AlignVCenter,
+        little.elidedText(index.data(ClipModel::FileNameRole).toString(), Qt::ElideMiddle, text.width()));
+    painter->restore();
+}
+
+QSize ClipDelegate::sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const
+{
+    QSize size = QStyledItemDelegate::sizeHint(option, index);
+    if (index.column() == 0) {
+        const QFontMetrics big(option.font);
+        size.setHeight(std::max({size.height(), ClipModel::ThumbSize.height() + 6, big.height() * 2 + 6}));
+    }
+    return size;
 }
 
 QStyleOptionViewItem ClipTable::optionFor(const QModelIndex &index) const
@@ -817,7 +867,8 @@ void LibraryPage::fillViews()
             continue;
         }
         item->setText(1, QString::number(row.count));
-        item->setForeground(1, palette().brush(QPalette::PlaceholderText));
+        item->setForeground(
+            1, KColorScheme(QPalette::Active, KColorScheme::View).foreground(KColorScheme::InactiveText));
         item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
         item->setData(0, Qt::UserRole, row.key);
         item->setToolTip(0, row.title);
