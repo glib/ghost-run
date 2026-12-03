@@ -27,6 +27,7 @@ set(CMAKE_AUTOMOC ON)
 find_package(ECM 6 REQUIRED NO_MODULE)
 list(APPEND CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
 find_package(KF6 6 REQUIRED COMPONENTS CoreAddons DBusAddons XmlGui)
+find_package(SQLite3 REQUIRED)
 
 include(cmake/Version.cmake)
 
@@ -34,6 +35,7 @@ add_subdirectory(src/base)
 add_subdirectory(src/timer)
 add_subdirectory(src/render)
 add_subdirectory(src/align)
+add_subdirectory(src/ingest)
 add_subdirectory(src/cli)
 add_subdirectory(src/app)
 

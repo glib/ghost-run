@@ -1,0 +1,17 @@
+version = 1
+source = """it's "x""""
+high_contrast = false
+text_scale = 1.0
+workflow = "Ingest"
+
+[archive]
+path = "tab\there \u0007 \"\"\""
+expected_mount = """
+line
+break 'q'"""
+shared = false
+
+[editing]
+path = 'say "hi"'
+expected_mount = "a\\b ''' \"\"\""
+shared = true

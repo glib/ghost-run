@@ -22,3 +22,6 @@ Checks: >
   readability-misleading-indentation
 WarningsAsErrors: '*'
 HeaderFilterRegex: '/(src|tests)/[^/]+/[^/]+\.h$'
+CheckOptions:
+  # `(void)f()` says a failure is deliberately ignored (Rust's `let _ =`).
+  bugprone-unused-return-value.AllowCastToVoid: true
