@@ -16,6 +16,8 @@
 #include "app/libraryworker.h"
 
 #include <QAbstractTableModel>
+#include <QPixmap>
+#include <QStyledItemDelegate>
 #include <QTreeView>
 #include <QWidget>
 #include <memory>
@@ -42,6 +44,11 @@ class ClipModel : public QAbstractTableModel {
     Q_OBJECT
 
 public:
+    /// The Clip cell's second line: the file's name.
+    static constexpr int FileNameRole = Qt::UserRole + 1;
+    /// A row's thumbnail.
+    static constexpr QSize ThumbSize {64, 36};
+
     explicit ClipModel(const State &state, QObject *parent = nullptr);
 
     [[nodiscard]] int rowCount(const QModelIndex &parent = {}) const override;
@@ -59,14 +66,36 @@ public:
         return m_rows.at(static_cast<std::size_t>(row));
     }
     [[nodiscard]] const std::vector<library::Clip> &rows() const { return m_rows; }
+    /// The row showing `clip`, if it's shown.
+    [[nodiscard]] std::optional<int> rowOf(const QString &clip) const;
+
+    /// Asked for a clip's thumbnail the first time its row is drawn.
+    std::function<void(const library::Clip &)> wantThumb;
+    /// A clip's thumbnail arrived: its row shows it.
+    void setThumb(const QString &clip, const QString &png);
 
 private:
     void sortRows();
 
     const State &m_state;
+    /// Clip path → its thumbnail, once made.
+    QHash<QString, QPixmap> m_thumbs;
+    /// Asked for, not made yet (or none could be).
+    mutable QSet<QString> m_asked;
     std::vector<library::Clip> m_rows;
     int m_column = 4;
     Qt::SortOrder m_order = Qt::DescendingOrder;
+};
+
+/// Draws the Clip cell's file name under its title.
+class ClipDelegate : public QStyledItemDelegate {
+    Q_OBJECT
+
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+protected:
+    void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override;
 };
 
 /// The table: a click on a row's tick box adds it to the ticked rows (or
@@ -77,12 +106,21 @@ class ClipTable : public QTreeView {
 public:
     using QTreeView::QTreeView;
 
+    /// The filmstrip tooltip for a row's thumbnail: rich text, or none.
+    std::function<std::optional<QString>(int row)> filmstrip;
+    /// Shows the filmstrip again if `row`'s thumbnail is still under the
+    /// pointer (it was "Making a filmstrip…").
+    void filmstripReady(int row);
+
 protected:
+    bool viewportEvent(QEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
 
 private:
     [[nodiscard]] bool onCheck(const QModelIndex &index, const QPoint &at) const;
+    [[nodiscard]] bool onThumb(const QModelIndex &index, const QPoint &at) const;
+    [[nodiscard]] QStyleOptionViewItem optionFor(const QModelIndex &index) const;
     bool m_checkPress = false;
 };
 
@@ -128,6 +166,21 @@ private:
     void confirmProxies();
     void startAuto(const QStringList &paths, bool quiet);
     void organise(std::optional<library::organise::Flag> flag);
+    void organiseTags();
+    void organiseCollection();
+    void organiseFeature();
+    void uncollect();
+    void addToVideo();
+    void moveTicked();
+    void renameSelected();
+    void newCourse();
+    void startCopies(librarypage::Copies what);
+    void confirmDehydrate();
+    /// The ticked clips' catalog keys.
+    [[nodiscard]] QStringList tickedKeys() const;
+    /// After an organising change: says how it went and shows it.
+    void organised(const Result<QString> &result);
+    [[nodiscard]] std::optional<QString> filmstripTip(int row);
     void chooseFile();
     void task(const QString &title);
     void say(const QString &text);
@@ -138,6 +191,12 @@ private:
     librarypage::ClipModel *m_model = nullptr;
     librarypage::ClipTable *m_table = nullptr;
     std::unique_ptr<librarypage::Worker> m_worker;
+    std::unique_ptr<librarypage::Maker> m_thumbs;
+    std::unique_ptr<librarypage::Maker> m_strips;
+    /// Clip path → its filmstrip, once made (none: none could be).
+    QHash<QString, std::optional<QString>> m_stripsMade;
+    /// Filmstrips asked for, not made yet.
+    QSet<QString> m_stripsAsked;
     ingest::Cancel m_cancel;
     /// The import journal's last change when the Library last scanned, so
     /// coming back after an import rescans.
@@ -171,6 +230,12 @@ private:
     QLabel *m_status = nullptr;
     QPushButton *m_stop = nullptr;
     QProgressBar *m_progress = nullptr;
+    QPushButton *m_copyHere = nullptr;
+    QPushButton *m_proxiesHere = nullptr;
+    QPushButton *m_removeLocal = nullptr;
+    QAction *m_moveCourse = nullptr;
+    QAction *m_uncollect = nullptr;
+    QPushButton *m_rename = nullptr;
     QWidget *m_views = nullptr;
     QTreeWidget *m_viewList = nullptr;
     /// Set while the view list is rebuilt, so its selection isn't taken as a click.

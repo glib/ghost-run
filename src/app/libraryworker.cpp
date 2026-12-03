@@ -1,10 +1,12 @@
 #include "app/libraryworker.h"
 
 #include "app/librarystate.h"
+#include "app/resolveprojects.h"
 #include "ingest/jobs.h"
 #include "ingest/paths.h"
 #include "ingest/storage.h"
 #include "library/catalog_backup.h"
+#include "library/hydrate.h"
 #include "library/power.h"
 #include "library/preview.h"
 #include "library/proxy.h"
@@ -455,7 +457,69 @@ void proxies(
     reply(DoneReply {true, text});
 }
 
+void copies(Library &library, CopiesCommand c, const Cancel &cancel, const std::function<void(Reply)> &reply)
+{
+    const auto status = [&](const QString &text, double f) { reply(StatusReply {text, f}); };
+    QString text;
+    switch (c.what) {
+    case Copies::Hydrate:
+        text = library::hydrate::copyHere(library, c.clips, c.roots, cancel, status).text();
+        break;
+    case Copies::ProxiesHere:
+        text = library::hydrate::proxiesHere(library, c.clips, c.roots, cancel, status).text();
+        break;
+    case Copies::Dehydrate: {
+        // Not footage a Resolve project being edited uses.
+        auto [free, kept] = resolveprojects::guard(std::move(c.clips), c.roots);
+        text = library::hydrate::removeLocalCopies(library, free, c.roots).text() + kept;
+        break;
+    }
+    }
+    sendClips(library, reply);
+    reply(DoneReply {true, text});
+}
+
 } // namespace
+
+Maker::Maker(Make make, std::function<void(QString, std::optional<QString>)> done)
+    : m_make(std::move(make))
+    , m_done(std::move(done))
+    , m_thread([this](const std::stop_token &stop) {
+        for (;;) {
+            Job job;
+            {
+                std::unique_lock lock(m_mutex);
+                if (!m_wake.wait(lock, stop, [this] { return !m_wanted.empty(); })) {
+                    return;
+                }
+                job = std::move(m_wanted.back());
+                m_wanted.pop_back();
+            }
+            std::optional<QString> png = m_make(job);
+            m_done(job.clip, std::move(png));
+        }
+    })
+{
+}
+
+Maker::~Maker()
+{
+    {
+        const std::scoped_lock lock(m_mutex);
+        m_wanted.clear();
+    }
+    m_thread.request_stop();
+    m_wake.notify_all();
+}
+
+void Maker::ask(Job job)
+{
+    {
+        const std::scoped_lock lock(m_mutex);
+        m_wanted.push_back(std::move(job));
+    }
+    m_wake.notify_all();
+}
 
 void Worker::run(const std::stop_token &stop)
 {
@@ -484,6 +548,8 @@ void Worker::run(const std::stop_token &stop)
         } else if (const auto *a = std::get_if<AutoPlaceCommand>(&next.first)) {
             m_reply(DoneReply {true, autoPlace(*library, a->jobs, a->references, a->roots, cancel, m_reply)});
             sendClips(*library, m_reply);
+        } else if (auto *c = std::get_if<CopiesCommand>(&next.first)) {
+            copies(*library, std::move(*c), cancel, m_reply);
         }
         const std::scoped_lock lock(m_mutex);
         m_running.reset();

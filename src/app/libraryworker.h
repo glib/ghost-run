@@ -58,7 +58,22 @@ struct AutoPlaceCommand {
     std::vector<library::automarkers::Reference> references;
     library::Roots roots;
 };
-using Command = std::variant<ScanCommand, ProxiesCommand, AutoPlaceCommand>;
+/// What to do with NAS clips' local copies.
+enum class Copies : std::uint8_t {
+    /// Copy these NAS clips down to edit, with proxies.
+    Hydrate,
+    /// Bring only these NAS clips' proxies here (decision 0009).
+    ProxiesHere,
+    /// Remove these NAS clips' local copies (not footage a Resolve project
+    /// being edited uses).
+    Dehydrate,
+};
+struct CopiesCommand {
+    Copies what = Copies::Hydrate;
+    std::vector<library::Clip> clips;
+    library::Roots roots;
+};
+using Command = std::variant<ScanCommand, ProxiesCommand, AutoPlaceCommand, CopiesCommand>;
 
 /// The catalog's clips, and the names of the proxies on the NAS.
 struct ClipsReply {
@@ -110,6 +125,37 @@ private:
     std::condition_variable_any m_wake;
     std::deque<std::pair<Command, ingest::Cancel>> m_queue;
     std::optional<ingest::Cancel> m_running;
+    std::jthread m_thread;
+};
+
+/// Makes thumbnails or filmstrips on a thread of its own, the most recently
+/// asked first (the rows on screen now), and hands each to `done` (on that
+/// thread): the clip's path and the PNG, or none if none could be made.
+class Maker {
+public:
+    struct Job {
+        QString clip;
+        /// The file to read (its proxy, preview or original).
+        QString source;
+        double seconds = 0;
+    };
+    using Make = std::function<std::optional<QString>(const Job &)>;
+
+    Maker(Make make, std::function<void(QString clip, std::optional<QString> png)> done);
+    ~Maker();
+    Maker(const Maker &) = delete;
+    Maker &operator=(const Maker &) = delete;
+    Maker(Maker &&) = delete;
+    Maker &operator=(Maker &&) = delete;
+
+    void ask(Job job);
+
+private:
+    Make m_make;
+    std::function<void(QString, std::optional<QString>)> m_done;
+    std::mutex m_mutex;
+    std::condition_variable_any m_wake;
+    std::vector<Job> m_wanted;
     std::jthread m_thread;
 };
 

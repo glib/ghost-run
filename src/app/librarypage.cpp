@@ -1,6 +1,7 @@
 #include "app/librarypage.h"
 
 #include "app/appearance.h"
+#include "app/dialogs.h"
 #include "app/flowlayout.h"
 #include "app/settingsdialog.h"
 #include "app/shared.h"
@@ -8,24 +9,32 @@
 #include "library/organise.h"
 #include "library/shared.h"
 #include "library/strava.h"
+#include "library/thumbs.h"
+#include "library/videos.h"
 
 #include <KColorScheme>
 #include <KMessageWidget>
 #include <QAction>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCursor>
 #include <QFileDialog>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QHelpEvent>
 #include <QLabel>
+#include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QStyle>
+#include <QStyledItemDelegate>
 #include <QToolButton>
+#include <QToolTip>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -85,6 +94,27 @@ QVariant ClipModel::data(const QModelIndex &index, int role) const
         const Text t = cell(m_state, clip, which);
         return t.tip ? QVariant(*t.tip) : QVariant();
     }
+    case Qt::DecorationRole:
+        if (which == CellClip) {
+            const auto thumb = m_thumbs.constFind(clip.path);
+            if (thumb != m_thumbs.cend()) {
+                return *thumb;
+            }
+            if (wantThumb && !m_asked.contains(clip.path)) {
+                m_asked.insert(clip.path);
+                wantThumb(clip);
+            }
+            // The same room with or without one, so rows don't jump.
+            static const QPixmap blank = [] {
+                QPixmap p(ThumbSize);
+                p.fill(Qt::transparent);
+                return p;
+            }();
+            return blank;
+        }
+        return {};
+    case FileNameRole:
+        return clip.name();
     case Qt::CheckStateRole:
         if (which == CellClip) {
             return m_state.selected.contains(clip.path) ? Qt::Checked : Qt::Unchecked;
@@ -166,17 +196,100 @@ void ClipModel::sortRows()
     });
 }
 
+std::optional<int> ClipModel::rowOf(const QString &clip) const
+{
+    const auto it = std::ranges::find(m_rows, clip, &Clip::path);
+    if (it == m_rows.end()) {
+        return std::nullopt;
+    }
+    return static_cast<int>(it - m_rows.begin());
+}
+
+void ClipModel::setThumb(const QString &clip, const QString &png)
+{
+    QPixmap pixmap(png);
+    if (pixmap.isNull()) {
+        return;
+    }
+    // Cropped to fill, as the Rust page's thumbnails were.
+    pixmap = pixmap.scaled(ThumbSize, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+    pixmap = pixmap.copy((pixmap.width() - ThumbSize.width()) / 2, (pixmap.height() - ThumbSize.height()) / 2,
+        ThumbSize.width(), ThumbSize.height());
+    m_thumbs.insert(clip, pixmap);
+    if (const auto row = rowOf(clip)) {
+        emit dataChanged(index(*row, 0), index(*row, 0), {Qt::DecorationRole});
+    }
+}
+
+void ClipDelegate::initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const
+{
+    QStyledItemDelegate::initStyleOption(option, index);
+    if (index.column() == 0) {
+        // When it was (or its ride's name) over the file name.
+        option->text += QLatin1Char('\n') + index.data(ClipModel::FileNameRole).toString();
+        option->decorationSize = ClipModel::ThumbSize;
+        option->textElideMode = Qt::ElideMiddle;
+    }
+}
+
+QStyleOptionViewItem ClipTable::optionFor(const QModelIndex &index) const
+{
+    QStyleOptionViewItem option;
+    initViewItemOption(&option);
+    option.rect = visualRect(index);
+    option.features |= QStyleOptionViewItem::HasCheckIndicator | QStyleOptionViewItem::HasDecoration;
+    option.decorationSize = ClipModel::ThumbSize;
+    return option;
+}
+
 bool ClipTable::onCheck(const QModelIndex &index, const QPoint &at) const
 {
     if (!index.isValid() || index.column() != 0) {
         return false;
     }
-    QStyleOptionViewItem option;
-    initViewItemOption(&option);
-    option.rect = visualRect(index);
-    option.features |= QStyleOptionViewItem::HasCheckIndicator;
+    const QStyleOptionViewItem option = optionFor(index);
     const QRect box = style()->subElementRect(QStyle::SE_ItemViewItemCheckIndicator, &option, this);
     return box.adjusted(-4, -4, 4, 4).contains(at);
+}
+
+bool ClipTable::onThumb(const QModelIndex &index, const QPoint &at) const
+{
+    if (!index.isValid() || index.column() != 0) {
+        return false;
+    }
+    const QStyleOptionViewItem option = optionFor(index);
+    return style()->subElementRect(QStyle::SE_ItemViewItemDecoration, &option, this).contains(at);
+}
+
+bool ClipTable::viewportEvent(QEvent *event)
+{
+    if (event->type() == QEvent::ToolTip && filmstrip) {
+        const auto *help = static_cast<QHelpEvent *>(event);
+        const QModelIndex index = indexAt(help->pos());
+        if (onThumb(index, help->pos())) {
+            if (const auto tip = filmstrip(index.row())) {
+                QToolTip::showText(help->globalPos(), *tip, viewport(), visualRect(index));
+            } else {
+                QToolTip::hideText();
+            }
+            return true;
+        }
+    }
+    return QTreeView::viewportEvent(event);
+}
+
+void ClipTable::filmstripReady(int row)
+{
+    if (!QToolTip::isVisible() || !filmstrip) {
+        return;
+    }
+    const QPoint at = viewport()->mapFromGlobal(QCursor::pos());
+    const QModelIndex index = indexAt(at);
+    if (index.row() == row && onThumb(index, at)) {
+        if (const auto tip = filmstrip(row)) {
+            QToolTip::showText(QCursor::pos(), *tip, viewport(), visualRect(index));
+        }
+    }
 }
 
 void ClipTable::mousePressEvent(QMouseEvent *event)
@@ -215,7 +328,42 @@ LibraryPage::LibraryPage(Shared *shared, QWidget *parent)
             this, [this, reply = std::move(reply)]() mutable { handle(std::move(reply)); },
             Qt::QueuedConnection);
     });
+    const auto onUi = [this](QString clip, std::optional<QString> png, bool strip) {
+        QMetaObject::invokeMethod(
+            this,
+            [this, clip = std::move(clip), png = std::move(png), strip] {
+                if (strip) {
+                    m_stripsAsked.remove(clip);
+                    m_stripsMade.insert(clip, png);
+                    if (const auto row = m_model->rowOf(clip)) {
+                        m_table->filmstripReady(*row);
+                    }
+                } else if (png) {
+                    m_model->setThumb(clip, *png);
+                }
+            },
+            Qt::QueuedConnection);
+    };
+    const QString cache = library::thumbs::cacheDir();
+    m_thumbs = std::make_unique<Maker>(
+        [cache](const Maker::Job &job) -> std::optional<QString> {
+            auto png = library::thumbs::thumbnail(job.source, cache);
+            return png ? std::optional(*png) : std::nullopt;
+        },
+        [onUi](QString clip, std::optional<QString> png) { onUi(std::move(clip), std::move(png), false); });
+    m_strips = std::make_unique<Maker>(
+        [cache](const Maker::Job &job) -> std::optional<QString> {
+            auto png = library::thumbs::filmstrip(job.source, job.seconds, cache);
+            if (!png) {
+                qWarning().noquote() << "Filmstrip:" << png.error().message;
+                return std::nullopt;
+            }
+            return *png;
+        },
+        [onUi](QString clip, std::optional<QString> png) { onUi(std::move(clip), std::move(png), true); });
     build();
+    m_model->wantThumb = [this](const Clip &clip) { m_thumbs->ask({clip.path, clip.framesFrom(), 0}); };
+    m_table->filmstrip = [this](int row) { return filmstripTip(row); };
     connect(m_shared, &Shared::changed, this, [this](Change change) { changed(static_cast<int>(change)); });
 
     if (const auto &error = m_shared->loadError()) {
@@ -240,6 +388,8 @@ LibraryPage::~LibraryPage()
 {
     // Stops the worker's command and waits for it, before the page goes.
     m_worker.reset();
+    m_thumbs.reset();
+    m_strips.reset();
 }
 
 QString LibraryPage::status() const
@@ -315,6 +465,19 @@ void LibraryPage::build()
     organise->addAction(tr("Reject"), this, [this] { this->organise(library::organise::Flag::Reject); })
         ->setToolTip(tr("Flag the ticked clips as rejects"));
     organise->addAction(tr("Clear flag"), this, [this] { this->organise(std::nullopt); });
+    organise->addSeparator();
+    organise->addAction(tr("Tags…"), this, [this] { organiseTags(); })
+        ->setToolTip(tr("Add or remove the ticked clips' tags"));
+    organise->addAction(tr("Add to collection…"), this, [this] { organiseCollection(); })
+        ->setToolTip(tr("Put the ticked clips in a collection"));
+    organise->addAction(tr("Add to video…"), this, [this] { addToVideo(); })
+        ->setToolTip(tr("Put the ticked clips in a video, to build in Resolve"));
+    organise->addAction(tr("Feature attempt…"), this, [this] { organiseFeature(); })
+        ->setToolTip(tr("Mark the ticked clips as attempts at a feature, landed or crashed"));
+    m_uncollect = organise->addAction(tr("Remove from this collection"), this, [this] { uncollect(); });
+    organise->addSeparator();
+    m_moveCourse = organise->addAction(tr("Move runs to course…"), this, [this] { moveTicked(); });
+    m_moveCourse->setToolTip(tr("Move the ticked clips' runs to another course"));
     m_organise->setMenu(organise);
     m_autoPlace = button(tr("Auto-place"),
         tr("Find each ticked clip's course and place its markers from that course's reference run, as drafts "
@@ -348,8 +511,20 @@ void LibraryPage::build()
     untick->setToolTip(tr("Untick all"));
     untick->setAccessibleName(tr("Untick all"));
     untick->setAutoRaise(true);
-    for (QWidget *w : std::initializer_list<QWidget *> {
-             m_tickedLabel, m_organise, m_autoPlace, m_time, m_render, m_toResolve, untick}) {
+    m_copyHere = button(tr("Copy here"),
+        tr("Copy the ticked clips from the NAS to this computer to edit, with proxies"), bar);
+    m_proxiesHere = button(tr("Proxies here"),
+        tr("Bring only the ticked clips' proxies from the NAS, to edit on them without the originals "
+           "(Resolve plays "
+           "the proxies; render on a machine with the originals)"),
+        bar);
+    m_removeLocal = button(tr("Remove local copy"),
+        tr("Remove the ticked clips' local copies and proxies here; the originals and the NAS's proxies stay "
+           "on the "
+           "NAS"),
+        bar);
+    for (QWidget *w : std::initializer_list<QWidget *> {m_tickedLabel, m_organise, m_autoPlace, m_time,
+             m_render, m_toResolve, m_copyHere, m_proxiesHere, m_removeLocal, untick}) {
         flow->addWidget(w);
     }
     bar->hide();
@@ -365,6 +540,8 @@ void LibraryPage::build()
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSortingEnabled(true);
     m_table->setAccessibleName(tr("Clips"));
+    m_table->setItemDelegate(new ClipDelegate(m_table));
+    m_table->setIconSize(ClipModel::ThumbSize);
     for (std::size_t i = 0; i < Columns.size(); ++i) {
         m_table->setColumnWidth(static_cast<int>(i), Columns.at(i).width);
     }
@@ -421,6 +598,9 @@ void LibraryPage::build()
     connect(openFile, &QToolButton::clicked, this, [this] { chooseFile(); });
     connect(m_render, &QPushButton::clicked, this, [this] { m_shared->renderRuns(tickedRuns(m_state)); });
     connect(untick, &QToolButton::clicked, this, [this] { m_table->clearSelection(); });
+    connect(m_copyHere, &QPushButton::clicked, this, [this] { startCopies(Copies::Hydrate); });
+    connect(m_proxiesHere, &QPushButton::clicked, this, [this] { startCopies(Copies::ProxiesHere); });
+    connect(m_removeLocal, &QPushButton::clicked, this, [this] { confirmDehydrate(); });
     connect(m_stop, &QPushButton::clicked, this, [this] {
         m_cancel.request();
         say(tr("Stopping…"));
@@ -459,6 +639,14 @@ QWidget *LibraryPage::buildViews()
     m_viewList->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_viewList->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     layout->addWidget(m_viewList, 1);
+    auto *buttons = new QHBoxLayout;
+    auto *add = button(tr("New…"), tr("Add a course"), panel);
+    m_rename = button(tr("Rename…"), tr("Rename the selected course, ride, collection or feature"), panel);
+    buttons->addWidget(add);
+    buttons->addWidget(m_rename);
+    layout->addLayout(buttons);
+    connect(add, &QPushButton::clicked, this, [this] { newCourse(); });
+    connect(m_rename, &QPushButton::clicked, this, [this] { renameSelected(); });
     connect(m_viewList, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item) {
         if (m_filling || item == nullptr) {
             return;
@@ -724,6 +912,25 @@ void LibraryPage::refreshControls()
     const auto runs = static_cast<std::size_t>(tickedRuns(s).size());
     m_render->setEnabled(runs > 0);
     m_toResolve->setEnabled(runs > 0);
+    m_moveCourse->setEnabled(runs > 0);
+    m_uncollect->setVisible(s.view.kind == View::Kind::Collection);
+    m_rename->setEnabled(s.view.renamable());
+    std::vector<const Clip *> onNas;
+    for (const Clip &c : s.clips) {
+        if (s.selected.contains(c.path) && s.roots.onNas(c.path)) {
+            onNas.push_back(&c);
+        }
+    }
+    const bool anyOnNas = !onNas.empty();
+    m_copyHere->setVisible(anyOnNas);
+    m_copyHere->setEnabled(
+        !s.busy && s.roots.nasOnline && std::ranges::any_of(onNas, [](const Clip *c) { return !c->local; }));
+    m_proxiesHere->setVisible(anyOnNas);
+    m_proxiesHere->setEnabled(!s.busy && s.roots.nasOnline && s.roots.local
+        && std::ranges::any_of(
+            onNas, [](const Clip *c) { return !c->local && c->proxy.kind != ProxyState::Kind::Ready; }));
+    m_removeLocal->setVisible(anyOnNas);
+    m_removeLocal->setEnabled(!s.busy && std::ranges::any_of(onNas, [](const Clip *c) { return here(*c); }));
     const QString why = tr("None of the ticked clips is timed yet: time them first");
     m_render->setToolTip(runs == 0 ? why : tr("Render the ticked clips' timer overlays (in Jobs)"));
     m_toResolve->setToolTip(runs == 0
@@ -986,6 +1193,409 @@ void LibraryPage::chooseFile()
     if (!path.isEmpty()) {
         m_shared->timeClip(path);
     }
+}
+
+QStringList LibraryPage::tickedKeys() const
+{
+    QStringList keys;
+    for (const Clip &c : m_state.clips) {
+        if (m_state.selected.contains(c.path)) {
+            keys.append(library::organise::key(c));
+        }
+    }
+    return keys;
+}
+
+void LibraryPage::organised(const Result<QString> &result)
+{
+    say(result ? *result : tr("Not saved: %1").arg(result.error().message));
+    loadRuns();
+    fillViews();
+    refill();
+}
+
+namespace {
+
+QString clipsWhat(std::size_t n)
+{
+    return QStringLiteral("%1 %2").arg(n).arg(plural(n, QStringLiteral("clip"), QStringLiteral("clips")));
+}
+
+/// Opens the catalog and runs `change` on it.
+Result<QString> withLibrary(const std::function<Result<QString>(Library &)> &change)
+{
+    auto library = Library::openDefault();
+    if (!library) {
+        return std::unexpected(library.error());
+    }
+    return change(*library);
+}
+
+} // namespace
+
+void LibraryPage::organiseTags()
+{
+    const QStringList keys = tickedKeys();
+    if (keys.isEmpty()) {
+        return;
+    }
+    const auto n = static_cast<std::size_t>(keys.size());
+    dialogs::tags(this, n, tagStates(m_state, keys),
+        [this, keys, n](const QStringList &add, const QStringList &remove) {
+            organised(withLibrary([&](Library &l) -> Result<QString> {
+                for (const QString &t : add) {
+                    GR_TRY(library::organise::addTag(l, keys, t));
+                }
+                for (const QString &t : remove) {
+                    GR_TRY(library::organise::removeTag(l, keys, t));
+                }
+                return tr("Tags saved for %1.").arg(clipsWhat(n));
+            }));
+        });
+}
+
+void LibraryPage::organiseCollection()
+{
+    const QStringList keys = tickedKeys();
+    if (keys.isEmpty()) {
+        return;
+    }
+    QStringList names;
+    for (const auto &c : m_state.catalog.collections) {
+        names.append(c.name);
+    }
+    const auto n = static_cast<std::size_t>(keys.size());
+    dialogs::collection(this, names, [this, keys, n](const QString &name) {
+        organised(withLibrary([&](Library &l) -> Result<QString> {
+            GR_LET(id, library::organise::collection(l, name));
+            GR_TRY(library::organise::addToCollection(l, id, keys));
+            return tr("Added %1 to %2.").arg(clipsWhat(n), name);
+        }));
+    });
+}
+
+void LibraryPage::organiseFeature()
+{
+    const QStringList keys = tickedKeys();
+    if (keys.isEmpty()) {
+        return;
+    }
+    QStringList names;
+    for (const auto &f : m_state.catalog.features) {
+        names.append(f.name);
+    }
+    const QString what = clipsWhat(static_cast<std::size_t>(keys.size()));
+    dialogs::feature(this, static_cast<std::size_t>(keys.size()), names,
+        [this, keys, what](const std::optional<std::pair<QString, library::features::Outcome>> &pick) {
+            organised(withLibrary([&](Library &l) -> Result<QString> {
+                if (!pick) {
+                    GR_TRY(library::features::removeAttempts(l, keys));
+                    return tr("%1: not attempts at a feature.").arg(what);
+                }
+                const auto &[name, outcome] = *pick;
+                GR_LET(id, library::features::feature(l, name));
+                GR_TRY(library::features::setAttempts(l, id, keys, outcome));
+                const QString label = library::features::label(outcome);
+                const QString how = label.isEmpty() ? QString() : QStringLiteral(", ") + label.toLower();
+                return tr("%1: attempts at %2%3.").arg(what, name, how);
+            }));
+        });
+}
+
+void LibraryPage::uncollect()
+{
+    const QStringList keys = tickedKeys();
+    if (keys.isEmpty() || m_state.view.kind != View::Kind::Collection) {
+        return;
+    }
+    const std::int64_t id = m_state.view.id;
+    const QString what = clipsWhat(static_cast<std::size_t>(keys.size()));
+    organised(withLibrary([&](Library &l) -> Result<QString> {
+        GR_TRY(library::organise::removeFromCollection(l, id, keys));
+        return tr("Took %1 out of the collection.").arg(what);
+    }));
+}
+
+void LibraryPage::addToVideo()
+{
+    // The ticked clips as video items, in the order recorded: whole, with
+    // the timer on for a committed run.
+    QHash<QString, QString> timers;
+    if (const auto db = dialogs::load(m_shared)) {
+        for (const timer::RunRecord &r : db->runs) {
+            if (r.committed && !r.ignored) {
+                timers.insert(runKey(r.filename), r.id);
+            }
+        }
+    }
+    std::vector<const Clip *> ticked;
+    for (const Clip &c : m_state.clips) {
+        if (m_state.selected.contains(c.path)) {
+            ticked.push_back(&c);
+        }
+    }
+    if (ticked.empty()) {
+        return;
+    }
+    std::ranges::sort(ticked, [](const Clip *a, const Clip *b) {
+        return std::tie(a->recorded, a->path) < std::tie(b->recorded, b->path);
+    });
+    std::vector<library::videos::Item> items;
+    items.reserve(ticked.size());
+    for (const Clip *c : ticked) {
+        library::videos::Item item = library::videos::Item::whole(*c);
+        if (const auto it = timers.constFind(runKey(c->path)); it != timers.cend()) {
+            item.timer = *it;
+        }
+        items.push_back(std::move(item));
+    }
+    auto library = Library::openDefault();
+    auto videos = library.and_then([](Library &l) { return library::videos::videos(l); });
+    if (!videos) {
+        say(tr("The videos couldn't be read: %1").arg(videos.error().message));
+        return;
+    }
+    std::vector<std::pair<std::int64_t, QString>> open;
+    for (const auto &v : *videos) {
+        if (v.status != library::videos::Status::Published) {
+            open.emplace_back(v.id, v.title);
+        }
+    }
+    dialogs::video(
+        this, items.size(), open, [this, items](std::optional<std::int64_t> chosen, const QString &title) {
+            auto l = Library::openDefault();
+            if (!l) {
+                say(tr("Not added: %1").arg(l.error().message));
+                return;
+            }
+            Result<std::int64_t> id = chosen ? Result<std::int64_t>(*chosen)
+                                             : library::videos::newVideo(*l, title, QStringLiteral("clips"));
+            auto added = id.and_then([&](std::int64_t v) { return library::videos::addItems(*l, v, items); });
+            if (!added) {
+                say(tr("Not added: %1").arg(added.error().message));
+                return;
+            }
+            const std::size_t skipped = items.size() - *added;
+            say(tr("Added %1 %2 to %3%4.")
+                    .arg(*added)
+                    .arg(plural(*added, tr("clip"), tr("clips")), title,
+                        skipped > 0 ? tr(" (%1 already in it)").arg(skipped) : QString()));
+            m_shared->videosChanged();
+            if (!chosen) {
+                m_shared->showVideo(*id);
+            }
+        });
+}
+
+void LibraryPage::moveTicked()
+{
+    const QStringList ids = tickedRuns(m_state);
+    if (ids.isEmpty()) {
+        return;
+    }
+    QSet<QString> courses;
+    for (const QString &path : m_state.selected) {
+        if (const RunInfo *r = m_state.runOf(path)) {
+            courses.insert(r->courseId);
+        }
+    }
+    const std::optional<QString> from = courses.size() == 1 ? std::optional(*courses.cbegin()) : std::nullopt;
+    dialogs::moveRuns(m_shared, this, ids, from, [this](const Result<QString> &result) {
+        m_state.selected.clear();
+        refill();
+        say(result ? *result : result.error().message);
+    });
+}
+
+void LibraryPage::newCourse()
+{
+    dialogs::newCourse(m_shared, this, [this](const Result<std::pair<QString, QString>> &result) {
+        if (!result) {
+            say(result.error().message);
+            return;
+        }
+        // The Runs change has reloaded the courses; show the new one.
+        m_state.view = View::course(result->first);
+        loadRuns();
+        fillViews();
+        refill();
+        say(result->second);
+    });
+}
+
+void LibraryPage::renameSelected()
+{
+    const View view = m_state.view;
+    const auto reload = [this] {
+        loadRuns();
+        fillViews();
+        refill();
+    };
+    switch (view.kind) {
+    case View::Kind::Course: {
+        const auto it = std::ranges::find(m_state.courses, view.text, &std::pair<QString, QString>::first);
+        if (it == m_state.courses.end()) {
+            return;
+        }
+        dialogs::renameCourse(m_shared, this, it->first, it->second,
+            [this](const Result<QString> &result) { say(result ? *result : result.error().message); });
+        return;
+    }
+    case View::Kind::Ride: {
+        const auto it = std::ranges::find(m_state.rides, view.text, &library::organise::Ride::id);
+        if (it == m_state.rides.end()) {
+            return;
+        }
+        dialogs::name(this, tr("Name this ride"),
+            tr("%1 clips from %2. Leave it empty to go back to the date. Only the catalog changes: no files "
+               "move.")
+                .arg(it->clips.size())
+                .arg(QLocale::c().toString(it->start, QStringLiteral("ddd d MMM yyyy, HH:mm"))),
+            it->name.value_or(QString()), {}, [this, ride = *it, reload](const QString &name) {
+                const auto saved = withLibrary([&](Library &l) -> Result<QString> {
+                    GR_TRY(library::organise::nameRide(l, ride, name));
+                    return QString();
+                });
+                if (!saved) {
+                    say(tr("Not saved: %1").arg(saved.error().message));
+                }
+                reload();
+            });
+        return;
+    }
+    case View::Kind::Collection:
+    case View::Kind::Feature: {
+        const bool collection = view.kind == View::Kind::Collection;
+        QString current;
+        if (collection) {
+            const auto it
+                = std::ranges::find(m_state.catalog.collections, view.id, &library::organise::Collection::id);
+            if (it == m_state.catalog.collections.end()) {
+                return;
+            }
+            current = it->name;
+        } else {
+            const auto it
+                = std::ranges::find(m_state.catalog.features, view.id, &library::features::Feature::id);
+            if (it == m_state.catalog.features.end()) {
+                return;
+            }
+            current = it->name;
+        }
+        const std::int64_t id = view.id;
+        dialogs::name(
+            this, collection ? tr("Rename collection") : tr("Rename feature"),
+            collection ? tr("Delete takes the collection away; its clips stay in the Library.")
+                       : tr("Delete takes the feature away; its clips stay in the Library."),
+            current,
+            [this, id, collection, reload] {
+                const auto gone = withLibrary([&](Library &l) -> Result<QString> {
+                    GR_TRY(collection ? library::organise::deleteCollection(l, id)
+                                      : library::features::deleteFeature(l, id));
+                    return QString();
+                });
+                if (!gone) {
+                    say(tr("Not deleted: %1").arg(gone.error().message));
+                }
+                reload();
+            },
+            [this, id, collection, reload](const QString &name) {
+                const auto renamed = withLibrary([&](Library &l) -> Result<QString> {
+                    GR_TRY(collection ? library::organise::renameCollection(l, id, name)
+                                      : library::features::renameFeature(l, id, name));
+                    return QString();
+                });
+                if (!renamed) {
+                    say(tr("Not renamed: %1").arg(renamed.error().message));
+                }
+                reload();
+            });
+        return;
+    }
+    default:
+        return;
+    }
+}
+
+void LibraryPage::startCopies(Copies what)
+{
+    const bool proxiesOnly = what == Copies::ProxiesHere;
+    std::vector<Clip> clips;
+    for (const Clip &c : m_state.clips) {
+        if (m_state.selected.contains(c.path) && m_state.roots.onNas(c.path) && !c.local && c.info
+            && (!proxiesOnly || c.proxy.kind != ProxyState::Kind::Ready)) {
+            clips.push_back(c);
+        }
+    }
+    if (clips.empty()) {
+        return;
+    }
+    const std::size_t n = clips.size();
+    say(proxiesOnly ? tr("Bringing proxies from the NAS…") : tr("Copying from the NAS…"));
+    m_progress->show();
+    send(CopiesCommand {what, std::move(clips), m_state.roots},
+        proxiesOnly ? tr("Bringing %1 %2 here").arg(n).arg(plural(n, tr("proxy"), tr("proxies")))
+                    : tr("Copying %1 %2 here").arg(n).arg(plural(n, tr("clip"), tr("clips"))));
+}
+
+void LibraryPage::confirmDehydrate()
+{
+    std::vector<Clip> clips;
+    for (const Clip &c : m_state.clips) {
+        if (m_state.selected.contains(c.path) && m_state.roots.onNas(c.path) && here(c)) {
+            clips.push_back(c);
+        }
+    }
+    if (clips.empty()) {
+        return;
+    }
+    const std::uint64_t bytes = library::hydrate::localBytes(clips, m_state.roots);
+    auto *box = new QMessageBox(QMessageBox::Warning, tr("Remove local copies?"),
+        tr("%1 %2, %3. The originals stay on the NAS, and they can be copied down again any time. Rendered "
+           "overlays "
+           "are kept.")
+            .arg(clips.size())
+            .arg(plural(clips.size(), tr("clip"), tr("clips")), gb(bytes)),
+        QMessageBox::Cancel, this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    QPushButton *remove = box->addButton(tr("Remove"), QMessageBox::DestructiveRole);
+    connect(box, &QMessageBox::finished, this, [this, box, remove, clips = std::move(clips)] {
+        if (box->clickedButton() != remove || m_state.busy) {
+            return;
+        }
+        const std::size_t n = clips.size();
+        send(CopiesCommand {Copies::Dehydrate, clips, m_state.roots},
+            tr("Removing %1 local %2").arg(n).arg(plural(n, tr("copy"), tr("copies"))));
+    });
+    box->open();
+}
+
+std::optional<QString> LibraryPage::filmstripTip(int row)
+{
+    if (row < 0 || row >= m_model->rowCount()) {
+        return std::nullopt;
+    }
+    const Clip &clip = m_model->clipAt(row);
+    const double seconds = clip.info ? clip.info->durationSeconds.value_or(0.0) : 0.0;
+    if (seconds <= 0) {
+        return std::nullopt;
+    }
+    const auto made = m_stripsMade.constFind(clip.path);
+    if (made != m_stripsMade.cend()) {
+        if (!*made) {
+            return std::nullopt;
+        }
+        // Half size: eight 16:9 frames at 45 px high.
+        return QStringLiteral("<img src=\"%1\" width=\"%2\" height=\"%3\">")
+            .arg((*made)->toHtmlEscaped())
+            .arg(library::thumbs::StripFrames * 80)
+            .arg(library::thumbs::Height / 2);
+    }
+    if (!m_stripsAsked.contains(clip.path)) {
+        m_stripsAsked.insert(clip.path);
+        m_strips->ask({clip.path, clip.framesFrom(), seconds});
+    }
+    return tr("Making a filmstrip…");
 }
 
 } // namespace ghostrun::app

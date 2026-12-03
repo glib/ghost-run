@@ -4,6 +4,7 @@
 
 #include "app/librarystate.h"
 #include "app/libraryworker.h"
+#include "app/resolveprojects.h"
 #include "library/proxy.h"
 
 #include <QDir>
@@ -91,6 +92,23 @@ private slots:
         for (int i = 0; i < 3; ++i) {
             busy.send(ScanCommand {{footage.path()}, {}, std::nullopt, false}, {});
         }
+    }
+
+    void keepsClipsAProjectUsesAndNamesIt()
+    {
+        const Clip a = clip(QStringLiteral("/nas/a.mp4"), 1);
+        const Clip b = clip(QStringLiteral("/nas/b.mp4"), 1);
+        const std::map<QString, QStringList> used {
+            {library::organise::key(a), {QStringLiteral("Lower A-line"), QStringLiteral("Pingu")}}};
+        const auto [free, note] = app::resolveprojects::keepUsed({a, b}, used);
+        QCOMPARE(free.size(), std::size_t {1});
+        QCOMPARE(free[0].path, b.path);
+        QCOMPARE(note,
+            QStringLiteral(
+                " Kept 1 copy that Resolve projects saved in the last 60 days use (Lower A-line, Pingu)."));
+        QCOMPARE(app::resolveprojects::keepUsed({b}, used).second, QString());
+        // Without a shared catalog there's nothing to check: all pass.
+        QCOMPARE(app::resolveprojects::guard({a, b}, {}).first.size(), std::size_t {2});
     }
 
     void scansCoverImportsFoldersToo()

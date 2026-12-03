@@ -6,6 +6,7 @@
 
 #include "app/appearance.h"
 #include "app/background.h"
+#include "app/dialogs.h"
 #include "app/jobsdrawer.h"
 #include "app/librarypage.h"
 #include "app/mainwindow.h"
@@ -13,11 +14,15 @@
 #include "app/shared.h"
 #include "library/settings.h"
 #include "library/store.h"
+#include "timer/database.h"
 
 #include <KActionCollection>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -25,6 +30,7 @@
 #include <QMenuBar>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QSpinBox>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
@@ -39,6 +45,18 @@ class TestMainWindow : public QObject {
     Q_OBJECT
 
     QTemporaryDir m_home;
+
+    /// The dialog open now (the last one opened).
+    static QDialog *openDialog()
+    {
+        QDialog *found = nullptr;
+        for (QWidget *w : QApplication::topLevelWidgets()) {
+            if (auto *d = qobject_cast<QDialog *>(w); d != nullptr && d->isVisible()) {
+                found = d;
+            }
+        }
+        return found;
+    }
 
     static library::AppSettings saved()
     {
@@ -430,6 +448,122 @@ private slots:
             QApplication::processEvents();
             QVERIFY(window.grab().save(shots + QStringLiteral("/library.png")));
         }
+    }
+
+    void dialogsAskAndAnswer()
+    {
+        using librarypage::TagState;
+        QStringList added;
+        QStringList removed;
+        QDialog *d = dialogs::tags(nullptr, 2,
+            {TagState {QStringLiteral("wet"), true, true}, TagState {QStringLiteral("dry"), false, true}},
+            [&](const QStringList &a, const QStringList &r) {
+                added = a;
+                removed = r;
+            });
+        d->findChild<QLineEdit *>()->setText(QStringLiteral("new, Wet, new"));
+        for (QCheckBox *c : d->findChildren<QCheckBox *>()) {
+            if (c->text() == QLatin1String("wet")) {
+                c->click();
+            }
+            if (c->text() == QLatin1String("dry")) {
+                // Some have it: left part-ticked, it's left alone.
+                QCOMPARE(c->checkState(), Qt::PartiallyChecked);
+            }
+        }
+        d->accept();
+        QCOMPARE(added, QStringList({QStringLiteral("new"), QStringLiteral("Wet")}));
+        QCOMPARE(removed, QStringList({QStringLiteral("wet")}));
+
+        QString picked;
+        d = dialogs::collection(nullptr, {QStringLiteral("Race build-up"), QStringLiteral("Wet days")},
+            [&](const QString &n) { picked = n; });
+        QVERIFY(!d->findChild<QLineEdit *>()->isVisibleTo(d));
+        d->accept();
+        QCOMPARE(picked, QStringLiteral("Race build-up"));
+        d = dialogs::collection(nullptr, {}, [&](const QString &n) { picked = n; });
+        d->findChild<QLineEdit *>()->setText(QStringLiteral("  Ridge  "));
+        d->accept();
+        QCOMPARE(picked, QStringLiteral("Ridge"));
+
+        std::optional<std::pair<QString, library::features::Outcome>> attempt;
+        bool called = false;
+        d = dialogs::feature(nullptr, 1, {QStringLiteral("Road gap")}, [&](auto pick) {
+            called = true;
+            attempt = std::move(pick);
+        });
+        d->findChildren<QComboBox *>().last()->setCurrentIndex(1);
+        d->accept();
+        QVERIFY(called && attempt.has_value());
+        QCOMPARE(attempt->first, QStringLiteral("Road gap"));
+        QVERIFY(attempt->second == library::features::Outcome::Landed);
+
+        bool deleted = false;
+        QString renamed = QStringLiteral("unchanged");
+        d = dialogs::name(
+            nullptr, QStringLiteral("Rename collection"), QString(), QStringLiteral("Old"),
+            [&] { deleted = true; }, [&](const QString &n) { renamed = n; });
+        for (QPushButton *b : d->findChildren<QPushButton *>()) {
+            if (b->text() == QLatin1String("Delete")) {
+                b->click();
+            }
+        }
+        QVERIFY(deleted);
+        QCOMPARE(renamed, QStringLiteral("unchanged"));
+    }
+
+    void coursesAreAddedRenamedAndRunsMoved()
+    {
+        Shared shared;
+        Result<QString> moved = QString();
+        dialogs::moveRuns(
+            &shared, nullptr, {QStringLiteral("r1")}, std::nullopt, [&](Result<QString> r) { moved = r; });
+        QVERIFY(!moved.has_value());
+
+        const QString path = m_home.filePath(QStringLiteral("runs.yaml"));
+        timer::TimerDatabase db;
+        db.courses.push_back({QStringLiteral("lw"), QStringLiteral("Lower Woods"), 1});
+        db.runs.push_back(timer::RunRecord::make(QStringLiteral("r1"), QStringLiteral("lw"),
+            QStringLiteral("2026-09-01"), QStringLiteral("A.MP4"), 30.0,
+            {{QStringLiteral("Start"), 0}, {QStringLiteral("Finish"), 300}}));
+        QVERIFY(db.save(path).has_value());
+        QVERIFY(shared.update([&](library::AppSettings &s) { s.runDatabase = path; }).has_value());
+
+        QSignalSpy runs(&shared, &Shared::changed);
+        Result<std::pair<QString, QString>> added = std::pair<QString, QString>();
+        dialogs::newCourse(&shared, nullptr, [&](auto r) { added = r; });
+        QDialog *d = openDialog();
+        if (d == nullptr) {
+            QFAIL("no New course dialog");
+        }
+        d->findChild<QLineEdit *>()->setText(QStringLiteral("Ridge"));
+        d->findChild<QSpinBox *>()->setValue(1);
+        d->accept();
+        QVERIFY2(added.has_value(), qPrintable(added ? QString() : added.error().message));
+        QVERIFY(added->second.startsWith(QStringLiteral("Added Ridge.")));
+        QVERIFY(std::ranges::any_of(
+            runs, [](const QList<QVariant> &a) { return a.at(0).value<Change>() == Change::Runs; }));
+
+        Result<QString> result = QString();
+        dialogs::renameCourse(
+            &shared, nullptr, added->first, QStringLiteral("Ridge"), [&](auto r) { result = r; });
+        d = openDialog();
+        d->findChild<QLineEdit *>()->setText(QStringLiteral("Ridge Road"));
+        d->accept();
+        QVERIFY(result.has_value());
+        QVERIFY(result->startsWith(QStringLiteral("Renamed to Ridge Road.")));
+
+        dialogs::moveRuns(
+            &shared, nullptr, {QStringLiteral("r1")}, QStringLiteral("lw"), [&](auto r) { result = r; });
+        d = openDialog();
+        QCOMPARE(d->findChild<QComboBox *>()->currentText(), QStringLiteral("Ridge Road (1 sector)"));
+        d->accept();
+        QVERIFY2(result.has_value(), qPrintable(result ? QString() : result.error().message));
+        QVERIFY(result->startsWith(QStringLiteral("Moved 1 run to Ridge Road (1 sector).")));
+        const auto after = timer::TimerDatabase::load(path);
+        QVERIFY(after.has_value());
+        QCOMPARE(after->runs.at(0).courseId, added->first);
+        QVERIFY(shared.update([&](library::AppSettings &s) { s.runDatabase.reset(); }).has_value());
     }
 
     void backgroundWorkReportsOnTheUiThread()
