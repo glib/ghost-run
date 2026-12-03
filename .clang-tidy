@@ -1,0 +1,21 @@
+# Lint for the C++ code (decision 0010): stands in for clippy. Kept to checks
+# that find bugs; style is clang-format's job.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  # Qt's static meta-objects and resources trip it everywhere.
+  -bugprone-throwing-static-initialization,
+  clang-analyzer-*,
+  concurrency-*,
+  cppcoreguidelines-slicing,
+  cppcoreguidelines-virtual-class-destructor,
+  misc-redundant-expression,
+  misc-unused-using-decls,
+  modernize-use-override,
+  modernize-use-nullptr,
+  performance-*,
+  -performance-enum-size,
+  readability-misleading-indentation
+WarningsAsErrors: '*'
+HeaderFilterRegex: '/(src|tests)/[^/]+/[^/]+\.h$'

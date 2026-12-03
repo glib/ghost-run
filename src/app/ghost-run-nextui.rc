@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE gui SYSTEM "kpartgui.dtd">
+<!-- Menus and toolbars (KXmlGui). The standard File/Settings/Help entries
+     come from KDE's own ui_standards.rc. -->
+<gui name="ghost-run-next" version="1">
+  <MenuBar/>
+</gui>

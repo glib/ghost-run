@@ -1,0 +1,16 @@
+# C++ style (decision 0010): close to Qt/KDE's own.
+BasedOnStyle: WebKit
+ColumnLimit: 110
+Standard: c++20
+AllowShortFunctionsOnASingleLine: Inline
+BreakConstructorInitializers: BeforeComma
+IncludeBlocks: Regroup
+IncludeCategories:
+  - Regex: '^"'
+    Priority: 1
+  - Regex: '^<'
+    Priority: 2
+InsertBraces: true
+NamespaceIndentation: None
+PointerAlignment: Right
+SpaceAfterTemplateKeyword: false
