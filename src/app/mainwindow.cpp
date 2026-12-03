@@ -169,6 +169,14 @@ MainWindow::MainWindow(QWidget *parent)
     }
 }
 
+MainWindow::~MainWindow()
+{
+    // The dock and drawer outlive this part of the window as it's taken
+    // down, and hiding them then would call back into it.
+    disconnect(m_dock, nullptr, this, nullptr);
+    disconnect(m_drawer, nullptr, this, nullptr);
+}
+
 QWidget *MainWindow::sidebar()
 {
     auto *side = new QWidget(this);
