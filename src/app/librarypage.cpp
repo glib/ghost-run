@@ -436,6 +436,13 @@ LibraryPage::LibraryPage(Shared *shared, QWidget *parent)
 
 LibraryPage::~LibraryPage()
 {
+    // The table and its model outlive this part of the page as it's taken
+    // down: nothing they say then may call back into it.
+    disconnect(m_table->selectionModel(), nullptr, this, nullptr);
+    disconnect(m_model, nullptr, this, nullptr);
+    disconnect(m_table, nullptr, this, nullptr);
+    m_model->wantThumb = nullptr;
+    m_table->filmstrip = nullptr;
     // Stops the worker's command and waits for it, before the page goes.
     m_worker.reset();
     m_thumbs.reset();
