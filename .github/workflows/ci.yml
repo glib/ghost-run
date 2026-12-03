@@ -132,6 +132,35 @@ jobs:
           REQUIRE_POSTGRES: "1"
           GHOST_RUN_TEST_POSTGRES: host=localhost port=5432 user=postgres password=postgres
 
+  # The C++ rewrite (decision 0010), built in the Fedora the app's box runs:
+  # GitHub's Ubuntu image has Qt 6.4 and no KDE Frameworks 6. The package
+  # list is shared with scripts/cpp-dev.sh and its Containerfile.
+  cpp:
+    name: C++ (format, tests, clang-tidy, sanitizers)
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora:${{ vars.RELEASE_FEDORA || '44' }}
+    env:
+      TZ: America/Vancouver
+    steps:
+      - name: Install git
+        timeout-minutes: 5
+        run: dnf install -y --setopt=install_weak_deps=False git-core
+      - uses: actions/checkout@v7
+        with:
+          # Tags, for the version `git describe` gives.
+          fetch-depth: 0
+      - name: Install build packages
+        timeout-minutes: 15
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          grep -v '^#' packaging/dev/packages.txt | xargs dnf install -y --setopt=install_weak_deps=False make
+      - run: make cpp-check
+      - name: Sanitizers (ASan + UBSan)
+        run: |
+          cmake --preset asan
+          cmake --build --preset asan
+          ctest --preset asan
+
   # Releases (docs/releasing.md): after the checks pass on main, the commits
   # since the last vX.Y.Z tag pick the next version (scripts/release.py). If
   # there is one, it's built in the Fedora the app's distrobox runs, so the
@@ -140,7 +169,7 @@ jobs:
   version:
     name: Next version
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [python, rust]
+    needs: [python, rust, cpp]
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.next.outputs.version }}

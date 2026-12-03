@@ -13,7 +13,7 @@ BOX ?= $(CONTAINER_ID)
 BIN := $(PREFIX)/bin/ghost-run
 EXEC := $(if $(BOX),distrobox enter $(BOX) -- $(BIN),$(BIN))
 
-.PHONY: build check install uninstall
+.PHONY: build check install uninstall cpp-build cpp-check cpp-format install-next
 build:
 	cargo build --release --locked -p ghost-run -p timer-cli
 
@@ -38,3 +38,36 @@ uninstall:
 	  $(DESTDIR)$(PREFIX)/share/applications/$(APP_ID).desktop \
 	  $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/$(APP_ID).svg
 	@$(if $(DESTDIR),true,sh packaging/refresh-menus.sh $(PREFIX)/share/applications $(PREFIX)/share/icons)
+
+# The C++ rewrite (decision 0010). Without Qt 6 and KDE Frameworks 6 here,
+# run these through scripts/cpp-dev.sh (e.g. `scripts/cpp-dev.sh make cpp-check`).
+CPP_SOURCES = $(shell git ls-files --cached --others --exclude-standard '*.cpp' '*.h' 2>/dev/null)
+
+cpp-build:
+	cmake --preset dev
+	cmake --build --preset dev
+
+cpp-format:
+	clang-format -i $(CPP_SOURCES)
+
+# What CI's C++ job runs, minus the sanitizer build (`cmake --workflow` it
+# with the asan presets to reproduce that).
+cpp-check: cpp-build
+	clang-format --dry-run --Werror $(CPP_SOURCES)
+	ctest --preset dev
+	run-clang-tidy -quiet -p build/dev '^$(CURDIR)/(src|tests)/.*\.cpp$$'
+
+# ghost-run-next beside the Rust ghost-run, for trying ported pages.
+NEXT_ID := $(APP_ID).Next
+NEXT_BIN := $(PREFIX)/bin/ghost-run-next
+NEXT_EXEC := $(if $(BOX),distrobox enter $(BOX) -- $(NEXT_BIN),$(NEXT_BIN))
+install-next:
+	cmake --preset release
+	cmake --build --preset release
+	install -Dm755 build/release/src/app/ghost-run-next $(DESTDIR)$(NEXT_BIN)
+	install -d $(DESTDIR)$(PREFIX)/share/applications
+	sed -e 's|@EXEC@|$(NEXT_EXEC)|' -e 's|^Name=Ghost Run$$|Name=Ghost Run (next)|' \
+	  -e 's|^StartupWMClass=.*|StartupWMClass=ghost-run-next|' \
+	  packaging/$(APP_ID).desktop > $(DESTDIR)$(PREFIX)/share/applications/$(NEXT_ID).desktop
+	@$(if $(DESTDIR),true,sh packaging/refresh-menus.sh $(PREFIX)/share/applications $(PREFIX)/share/icons)
+	@echo "Installed. Launcher runs: $(NEXT_EXEC)"

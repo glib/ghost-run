@@ -1,0 +1,4 @@
+#pragma once
+// Written by CMake (cmake/Version.cmake).
+#define GHOST_RUN_RELEASE_VERSION "@GHOST_RUN_RELEASE_VERSION@"
+#define GHOST_RUN_DESCRIBE "@GHOST_RUN_DESCRIBE@"

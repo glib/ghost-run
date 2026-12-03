@@ -1,0 +1,7 @@
+# A Fedora box with the C++ build's packages, for machines that don't have
+# them (scripts/cpp-dev.sh). CI installs the same list in the same Fedora.
+ARG FEDORA=44
+FROM registry.fedoraproject.org/fedora:${FEDORA}
+COPY packages.txt /tmp/packages.txt
+RUN grep -v '^#' /tmp/packages.txt | xargs dnf install -y --setopt=install_weak_deps=False \
+ && dnf clean all

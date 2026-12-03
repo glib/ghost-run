@@ -1,0 +1,6 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+  <qresource prefix="/kxmlgui5/ghost-run-next">
+    <file alias="ghost-run-nextui.rc">ghost-run-nextui.rc</file>
+  </qresource>
+</RCC>
