@@ -19,3 +19,5 @@ sqlite-devel
 libpq-devel
 libasan
 libubsan
+# scripts/golden.sh compares with diff (the rtimer_golden test).
+diffutils

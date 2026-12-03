@@ -14,3 +14,5 @@ InsertBraces: true
 NamespaceIndentation: None
 PointerAlignment: Right
 SpaceAfterTemplateKeyword: false
+# Braced lists as `{1, 2}` and `{}`: clang-format 19 and 22 agree on it.
+Cpp11BracedListStyle: true
