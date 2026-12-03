@@ -47,7 +47,8 @@ clippy, and CI also builds with ASan and UBSan.
 | JSON, `ureq`, `sha2`, `regex` | QJsonDocument, QNetworkAccessManager, QCryptographicHash, QRegularExpression |
 | `clap` | QCommandLineParser |
 | `tokio`, threads | QThreadPool, QProcess, `std::jthread` |
-| `fontdue`, `resvg`, cairo | QPainter on QImage, Qt SVG |
+| `fontdue` (overlay glyphs) | FreeType, which Qt itself uses: `QRawFont` needs a `QGuiApplication`, which `rtimer` and the encoder threads don't have |
+| `resvg`, cairo | QPainter on QImage, Qt SVG |
 
 `resolve_bridge.py` stays Python (Resolve's scripting API is Python), as do
 its tests, `release.py`, `edit_check.py` and `catalog-db-setup.sh`.
