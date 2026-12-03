@@ -9,7 +9,10 @@ One GTK4/libadwaita desktop app, `ghost-run` (decisions in `docs/decisions/`:
 NAS with a local catalog, footage hydrated per video, kinds, usage, Strava;
 0007 the shared catalog in Postgres; 0008 Ghost Run as where Resolve projects
 are opened from, reading Resolve's project database; 0009 editing on proxies
-on the laptop, with renders on the desktop (#95) woken by Wake-on-LAN (#96)),
+on the laptop, with renders on the desktop (#95) woken by Wake-on-LAN (#96);
+0011 the AI edit: Claude picks the first cut from selected clips through the
+API, Liam revises it in the app, then Resolve with standard templates
+(milestone "AI edit", #131–#137)),
 plus the `rtimer` CLI.
 The Python script that ran inside Resolve was retired in 0008; the Rust code
 still reads and writes its `timer_db.yaml` exactly as it did.
