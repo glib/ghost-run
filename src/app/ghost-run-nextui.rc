@@ -2,6 +2,18 @@
 <!DOCTYPE gui SYSTEM "kpartgui.dtd">
 <!-- Menus and toolbars (KXmlGui). The standard File/Settings/Help entries
      come from KDE's own ui_standards.rc. -->
-<gui name="ghost-run-next" version="1">
-  <MenuBar/>
+<gui name="ghost-run-next" version="2">
+  <MenuBar>
+    <Menu name="go">
+      <text>&amp;Go</text>
+      <Action name="go_import"/>
+      <Action name="go_library"/>
+      <Action name="go_videos"/>
+      <Action name="go_runs"/>
+    </Menu>
+    <Menu name="view">
+      <text>&amp;View</text>
+      <Action name="show_jobs"/>
+    </Menu>
+  </MenuBar>
 </gui>

@@ -1,21 +1,320 @@
-#include "app/mainwindow.h"
+// The window's frame: sidebar and pages, menus and shortcuts, the jobs
+// drawer and its tasks, the Settings dialog saving as it changes, and the
+// window's remembered size (ported from crates/app's shell, shared,
+// output_page and settings_dialog tests, plus what the GTK app left to
+// screenshots).
 
+#include "app/appearance.h"
+#include "app/background.h"
+#include "app/jobsdrawer.h"
+#include "app/mainwindow.h"
+#include "app/settingsdialog.h"
+#include "app/shared.h"
+#include "library/settings.h"
+
+#include <KActionCollection>
+#include <QAction>
+#include <QApplication>
+#include <QCheckBox>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
 #include <QMenuBar>
+#include <QPushButton>
+#include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
+
+using namespace ghostrun;
+using namespace ghostrun::app;
 
 class TestMainWindow : public QObject {
     Q_OBJECT
 
+    QTemporaryDir m_home;
+
+    static library::AppSettings saved()
+    {
+        auto s = library::AppSettings::load();
+        if (!s) {
+            qFatal("settings: %s", qPrintable(s.error().message));
+        }
+        return *s;
+    }
+
 private slots:
+    void initTestCase()
+    {
+        // Settings go to a throwaway home, never the user's.
+        qputenv("XDG_CONFIG_HOME", m_home.filePath(QStringLiteral("config")).toUtf8());
+        qputenv("XDG_DATA_HOME", m_home.filePath(QStringLiteral("data")).toUtf8());
+        qunsetenv("GHOST_RUN_PAGE");
+        qunsetenv("GHOST_RUN_CLIP");
+    }
+
     void opensAndDraws()
     {
-        ghostrun::MainWindow window;
+        MainWindow window;
         window.resize(800, 500);
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
         QVERIFY(!window.grab().isNull());
-        // KXmlGui built the standard menus (File → Quit and friends).
-        QVERIFY(!window.menuBar()->actions().isEmpty());
+        // KXmlGui built the menus: ours (Go, View) and the standard ones.
+        QStringList menus;
+        for (const QAction *menu : window.menuBar()->actions()) {
+            menus << menu->text().remove(QLatin1Char('&'));
+        }
+        QVERIFY2(menus.contains(QLatin1String("Go")) && menus.contains(QLatin1String("View"))
+                && menus.contains(QLatin1String("Settings")) && menus.contains(QLatin1String("Help")),
+            qPrintable(menus.join(QLatin1Char(','))));
+        // It opens on the Library.
+        QCOMPARE(window.currentPage(), QStringLiteral("library"));
+        QCOMPARE(window.windowTitle().section(QLatin1Char(' '), 0, 0), QStringLiteral("Library"));
+        // GHOST_RUN_SCREENSHOTS=<folder> saves how it looks, with the drawer
+        // and Settings open: for checking the layout by eye.
+        if (const QString shots = qEnvironmentVariable("GHOST_RUN_SCREENSHOTS"); !shots.isEmpty()) {
+            window.resize(1200, 760);
+            window.shared()->taskStart(
+                QStringLiteral("library"), QStringLiteral("Copying 3 clips here"), [] { });
+            window.shared()->taskProgress(QStringLiteral("library"), QStringLiteral("A.MP4, 1 of 3"), 0.4);
+            window.showJobs(true);
+            QApplication::processEvents();
+            QVERIFY(window.grab().save(shots + QStringLiteral("/window.png")));
+            window.openSettings();
+            auto *settings = window.findChild<SettingsDialog *>();
+            QApplication::processEvents();
+            QVERIFY(settings->grab().save(shots + QStringLiteral("/settings.png")));
+            settings->close();
+            window.shared()->taskRemove(QStringLiteral("library"));
+            window.showJobs(false);
+        }
+        auto *pages = window.findChild<QListWidget *>();
+        QVERIFY(pages != nullptr);
+        QCOMPARE(pages->count(), 4);
+        QCOMPARE(pages->item(0)->text(), QStringLiteral("Inbox"));
+    }
+
+    void pagesHaveShortcuts()
+    {
+        MainWindow window;
+        QAction *tracks = window.actionCollection()->action(QStringLiteral("go_runs"));
+        QVERIFY(tracks != nullptr);
+        QCOMPARE(tracks->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_4));
+        tracks->trigger();
+        QCOMPARE(window.currentPage(), QStringLiteral("runs"));
+        window.actionCollection()->action(QStringLiteral("go_import"))->trigger();
+        QCOMPARE(window.currentPage(), QStringLiteral("import"));
+        QVERIFY(!window.selectPage(QStringLiteral("nowhere")));
+        QCOMPARE(window.currentPage(), QStringLiteral("import"));
+        QCOMPARE(window.actionCollection()->action(QStringLiteral("options_configure"))->shortcut(),
+            QKeySequence(Qt::CTRL | Qt::Key_Comma));
+        QCOMPARE(window.actionCollection()->action(QStringLiteral("show_jobs"))->shortcut(),
+            QKeySequence(Qt::CTRL | Qt::Key_J));
+
+        // GHOST_RUN_PAGE picks where it opens.
+        qputenv("GHOST_RUN_PAGE", "videos");
+        MainWindow videos;
+        qunsetenv("GHOST_RUN_PAGE");
+        QCOMPARE(videos.currentPage(), QStringLiteral("videos"));
+    }
+
+    void otherPagesOpenTheirs()
+    {
+        MainWindow window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.selectPage(QStringLiteral("runs"));
+        window.shared()->timeClip(QStringLiteral("/footage/a.mp4"));
+        QCOMPARE(window.currentPage(), QStringLiteral("library"));
+        QCOMPARE(window.shared()->takeClipToTime(), std::optional(QStringLiteral("/footage/a.mp4")));
+        QCOMPARE(window.shared()->takeClipToTime(), std::nullopt);
+        window.shared()->showVideo(7);
+        QCOMPARE(window.currentPage(), QStringLiteral("videos"));
+        QVERIFY(!window.jobsShown());
+        window.shared()->renderRuns({QStringLiteral("run-1")});
+        QVERIFY(window.jobsShown());
+        QCOMPARE(window.shared()->takeRunsToRender(), QStringList {QStringLiteral("run-1")});
+        window.actionCollection()->action(QStringLiteral("show_jobs"))->trigger();
+        QVERIFY(!window.jobsShown());
+    }
+
+    void theDrawerListsThePagesTasks()
+    {
+        MainWindow window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        Shared *shared = window.shared();
+        int stops = 0;
+        shared->taskStart(
+            QStringLiteral("library"), QStringLiteral("Copying 3 clips here"), [&] { ++stops; });
+        QCOMPARE(window.activity(), QStringLiteral("Copying 3 clips here"));
+        shared->taskProgress(QStringLiteral("library"), QStringLiteral("1 of 3"), 0.33);
+        QCOMPARE(shared->tasks().front().detail, QStringLiteral("1 of 3"));
+        // Progress for a page with nothing running is ignored.
+        shared->taskProgress(QStringLiteral("videos"), QStringLiteral("?"), 0.5);
+        QCOMPARE(shared->tasks().size(), std::size_t {1});
+
+        window.showJobs(true);
+        QApplication::processEvents();
+        auto *stop = [&]() -> QPushButton * {
+            for (auto *b : window.findChildren<QPushButton *>()) {
+                if (b->text() == QLatin1String("Stop") && b->isVisible()) {
+                    return b;
+                }
+            }
+            return nullptr;
+        }();
+        QVERIFY(stop != nullptr);
+        stop->click();
+        QCOMPARE(stops, 1);
+
+        shared->taskStart(QStringLiteral("videos"), QStringLiteral("Pointing X at its footage"));
+        QCOMPARE(window.activity(), QStringLiteral("2 running"));
+        shared->taskFinish(QStringLiteral("library"), true, QStringLiteral("3 copied"));
+        QCOMPARE(window.activity(), QStringLiteral("Pointing X at its footage"));
+        QVERIFY(!shared->tasks().front().canStop());
+        shared->tasksClearDone();
+        QCOMPARE(shared->tasks().size(), std::size_t {1});
+        shared->taskFinish(QStringLiteral("videos"), false, QStringLiteral("NAS unreachable"));
+        QCOMPARE(window.activity(), QString());
+        shared->taskRemove(QStringLiteral("videos"));
+        QVERIFY(shared->tasks().empty());
+        QApplication::processEvents();
+    }
+
+    void theSidebarNamesRunningTasksBeforeRenders()
+    {
+        auto task = [](const char *key, const char *title, TaskState state) {
+            return Task {
+                QString::fromUtf8(key), QString::fromUtf8(title), QString(), std::nullopt, state, {}};
+        };
+        const Task copying = task("library", "Copying 3 clips here", TaskState::Running);
+        const Task opening = task("videos", "Pointing X at its footage", TaskState::Running);
+        const Task done = task("library", "Making 2 proxies", TaskState::Done);
+        QCOMPARE(combinedActivity({}, QString()), QString());
+        QCOMPARE(combinedActivity({}, QStringLiteral("2 to render")), QStringLiteral("2 to render"));
+        QCOMPARE(combinedActivity({copying}, QStringLiteral("2 to render")),
+            QStringLiteral("Copying 3 clips here · 2 to render"));
+        QCOMPARE(combinedActivity({copying, opening}, QString()), QStringLiteral("2 running"));
+        QCOMPARE(combinedActivity({done}, QStringLiteral("1 done")), QStringLiteral("1 done"));
+    }
+
+    void settingsAreSavedAsTheyChange()
+    {
+        MainWindow window;
+        window.openSettings();
+        auto *dialog = window.findChild<SettingsDialog *>();
+        QVERIFY(dialog != nullptr);
+        // One at a time.
+        window.openSettings();
+        QCOMPARE(window.findChildren<SettingsDialog *>().size(), 1);
+
+        QSignalSpy changes(window.shared(), &Shared::changed);
+        QCheckBox *ghost = nullptr;
+        for (auto *box : dialog->findChildren<QCheckBox *>()) {
+            if (box->text() == QLatin1String("Ghost")) {
+                ghost = box;
+            }
+        }
+        if (ghost == nullptr) {
+            QFAIL("no Ghost checkbox");
+        }
+        const bool was = window.shared()->settings().ghost;
+        ghost->click();
+        QCOMPARE(saved().ghost, !was);
+        QVERIFY(changes.contains(QVariantList {QVariant::fromValue(Change::Settings)}));
+
+        // A setting changed elsewhere shows here.
+        (void)window.shared()->update([&](library::AppSettings &s) { s.ghost = was; });
+        QCOMPARE(ghost->isChecked(), was);
+
+        QLineEdit *container = nullptr;
+        for (auto *edit : dialog->findChildren<QLineEdit *>()) {
+            if (edit->placeholderText() == QLatin1String("davincibox")) {
+                container = edit;
+            }
+        }
+        QVERIFY(container != nullptr);
+        container->setText(QStringLiteral("  resolvebox "));
+        emit container->editingFinished();
+        QCOMPARE(saved().resolveContainer, std::optional(QStringLiteral("resolvebox")));
+        container->clear();
+        emit container->editingFinished();
+        QCOMPARE(saved().resolveContainer, std::nullopt);
+        dialog->close();
+    }
+
+    void theWindowRemembersItsSize()
+    {
+        {
+            auto *window = new MainWindow;
+            window->setAttribute(Qt::WA_DeleteOnClose);
+            window->show();
+            QVERIFY(QTest::qWaitForWindowExposed(window));
+            window->resize(900, 640);
+            QApplication::processEvents();
+            window->close();
+        }
+        const auto size = saved().window;
+        QVERIFY(size);
+        QCOMPARE(size->width, 900);
+        QCOMPARE(size->height, 640);
+        QVERIFY(!size->maximized);
+        MainWindow again;
+        QCOMPARE(again.size(), QSize(900, 640));
+    }
+
+    void warnsOnlyWhenAMachineKeepsCopiesElsewhere()
+    {
+        const QString here = QStringLiteral("/var/home/me/Editing");
+        const std::vector<std::pair<QString, QString>> same {{QStringLiteral("laptop"), here}};
+        QCOMPARE(rootsWarningText(here, same), std::nullopt);
+        QCOMPARE(rootsWarningText(here, {}), std::nullopt);
+        const std::vector<std::pair<QString, QString>> other {
+            {QStringLiteral("laptop"), QStringLiteral("/home/me/Editing")}};
+        const auto text = rootsWarningText(here, other);
+        QVERIFY(text);
+        QVERIFY2(text->contains(QLatin1String("laptop: /home/me/Editing")), qPrintable(*text));
+        QCOMPARE(rootsWarningText(std::nullopt, other), std::nullopt);
+    }
+
+    void appearance()
+    {
+        QCOMPARE(schemeFor(library::Appearance::Dark), QStringLiteral("BreezeDark"));
+        QCOMPARE(schemeFor(library::Appearance::Light), QStringLiteral("BreezeLight"));
+        QCOMPARE(schemeFor(library::Appearance::System), QString());
+        library::AppSettings s;
+        s.textScale = 3.0;
+        s.highContrast = true;
+        QCOMPARE(textSettings(s), (std::pair {2.0, true}));
+        // Not set: the Import settings' (here, their defaults).
+        QCOMPARE(textSettings(library::AppSettings {}), (std::pair {1.0, false}));
+
+        QLabel label;
+        dim(&label);
+        QCOMPARE(label.foregroundRole(), QPalette::PlaceholderText);
+    }
+
+    void backgroundWorkReportsOnTheUiThread()
+    {
+        QObject context;
+        QThread *ran = nullptr;
+        QThread *reported = nullptr;
+        int got = 0;
+        inBackground<int>(
+            &context,
+            [&] {
+                ran = QThread::currentThread();
+                return 42;
+            },
+            [&](int v) {
+                reported = QThread::currentThread();
+                got = v;
+            });
+        QTRY_COMPARE(got, 42);
+        QVERIFY(ran != QThread::currentThread());
+        QCOMPARE(reported, QThread::currentThread());
     }
 };
 

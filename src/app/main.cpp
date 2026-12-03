@@ -23,8 +23,13 @@ int main(int argc, char *argv[])
     // One window per user: a second launch raises the first.
     KDBusService service(KDBusService::Unique);
 
-    auto *window = new ghostrun::MainWindow;
+    auto *window = new ghostrun::app::MainWindow;
     window->setAttribute(Qt::WA_DeleteOnClose);
     window->show();
+    QObject::connect(&service, &KDBusService::activateRequested, window, [window] {
+        window->show();
+        window->raise();
+        window->activateWindow();
+    });
     return QApplication::exec();
 }
