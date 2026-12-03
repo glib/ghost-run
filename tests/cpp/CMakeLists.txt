@@ -18,11 +18,17 @@ ghostrun_test(test_align LIBS ghostrun_align)
 target_compile_definitions(test_align PRIVATE GHOSTRUN_FIXTURES="${CMAKE_SOURCE_DIR}/tests/fixtures"
                                               RTIMER="$<TARGET_FILE:rtimer>")
 target_compile_definitions(test_render PRIVATE GHOSTRUN_FIXTURES="${CMAKE_SOURCE_DIR}/tests/fixtures")
+ghostrun_test(test_rtimer_render)
+target_compile_definitions(test_rtimer_render PRIVATE GHOSTRUN_ROOT="${CMAKE_SOURCE_DIR}"
+                                                      RTIMER="$<TARGET_FILE:rtimer>")
 
 # rtimer-next against the transcript the Rust and Python tools produced
 # (decision 0010: the Rust code is the reference until the switch).
 add_test(NAME rtimer_golden COMMAND ${CMAKE_SOURCE_DIR}/scripts/golden.sh --check)
 set_tests_properties(rtimer_golden PROPERTIES ENVIRONMENT "RTIMER=$<TARGET_FILE:rtimer>;LC_ALL=C.UTF-8")
+# Its help, usage errors and exit codes against the Rust tool's (clap's).
+add_test(NAME rtimer_cli COMMAND ${CMAKE_SOURCE_DIR}/scripts/cli.sh --check)
+set_tests_properties(rtimer_cli PROPERTIES ENVIRONMENT "RTIMER=$<TARGET_FILE:rtimer>;LC_ALL=C.UTF-8")
 
 # The app itself starts and says its version.
 add_test(NAME app_version COMMAND ghost-run-app --version)

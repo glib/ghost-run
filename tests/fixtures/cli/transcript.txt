@@ -1,0 +1,1785 @@
+### --help
+--- stdout
+Resolve Timer run database tools
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+Commands:
+  courses          List configured courses
+  validate-db      Validate database consistency
+  normalize-db     Fill derived fields in the database
+  runs             List committed run records
+  stats            Show course timing statistics
+  overlay-payload  Print overlay payload JSON from a marker CSV
+  overlay-text     Print final overlay text preview
+  render           Render the overlay to a transparent video file (needs ffmpeg)
+  auto-markers     Place a clip's markers by matching its footage to a reference run (needs ffmpeg)
+  help             Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>  Path to timer YAML database [default: timer_db.yaml]
+  -h, --help     Print help
+--- stderr
+exit 0
+### -h
+--- stdout
+Resolve Timer run database tools
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+Commands:
+  courses          List configured courses
+  validate-db      Validate database consistency
+  normalize-db     Fill derived fields in the database
+  runs             List committed run records
+  stats            Show course timing statistics
+  overlay-payload  Print overlay payload JSON from a marker CSV
+  overlay-text     Print final overlay text preview
+  render           Render the overlay to a transparent video file (needs ffmpeg)
+  auto-markers     Place a clip's markers by matching its footage to a reference run (needs ffmpeg)
+  help             Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>  Path to timer YAML database [default: timer_db.yaml]
+  -h, --help     Print help
+--- stderr
+exit 0
+### -h -V
+--- stdout
+Resolve Timer run database tools
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+Commands:
+  courses          List configured courses
+  validate-db      Validate database consistency
+  normalize-db     Fill derived fields in the database
+  runs             List committed run records
+  stats            Show course timing statistics
+  overlay-payload  Print overlay payload JSON from a marker CSV
+  overlay-text     Print final overlay text preview
+  render           Render the overlay to a transparent video file (needs ffmpeg)
+  auto-markers     Place a clip's markers by matching its footage to a reference run (needs ffmpeg)
+  help             Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>  Path to timer YAML database [default: timer_db.yaml]
+  -h, --help     Print help
+--- stderr
+exit 0
+### help
+--- stdout
+Resolve Timer run database tools
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+Commands:
+  courses          List configured courses
+  validate-db      Validate database consistency
+  normalize-db     Fill derived fields in the database
+  runs             List committed run records
+  stats            Show course timing statistics
+  overlay-payload  Print overlay payload JSON from a marker CSV
+  overlay-text     Print final overlay text preview
+  render           Render the overlay to a transparent video file (needs ffmpeg)
+  auto-markers     Place a clip's markers by matching its footage to a reference run (needs ffmpeg)
+  help             Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>  Path to timer YAML database [default: timer_db.yaml]
+  -h, --help     Print help
+--- stderr
+exit 0
+### --help help
+--- stdout
+Resolve Timer run database tools
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+Commands:
+  courses          List configured courses
+  validate-db      Validate database consistency
+  normalize-db     Fill derived fields in the database
+  runs             List committed run records
+  stats            Show course timing statistics
+  overlay-payload  Print overlay payload JSON from a marker CSV
+  overlay-text     Print final overlay text preview
+  render           Render the overlay to a transparent video file (needs ffmpeg)
+  auto-markers     Place a clip's markers by matching its footage to a reference run (needs ffmpeg)
+  help             Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>  Path to timer YAML database [default: timer_db.yaml]
+  -h, --help     Print help
+--- stderr
+exit 0
+### help help
+--- stdout
+Print this message or the help of the given subcommand(s)
+
+Usage: rtimer help [COMMAND]...
+
+Arguments:
+  [COMMAND]...  Print help for the subcommand(s)
+--- stderr
+exit 0
+### help stats
+--- stdout
+Show course timing statistics
+
+Usage: rtimer stats [OPTIONS] --course <COURSE>
+
+Options:
+      --course <COURSE>  Course ID
+      --db <DB>          Path to timer YAML database [default: timer_db.yaml]
+      --json             Print machine-readable JSON
+  -h, --help             Print help
+--- stderr
+exit 0
+### help render
+--- stdout
+Render the overlay to a transparent video file (needs ffmpeg)
+
+Usage: rtimer render [OPTIONS] --course <COURSE> --markers <MARKERS> --filename <FILENAME> --fps <FPS> --out <OUT>
+
+Options:
+      --course <COURSE>              Course ID
+      --db <DB>                      Path to timer YAML database [default: timer_db.yaml]
+      --markers <MARKERS>            CSV with name,frame columns
+      --filename <FILENAME>          
+      --fps <FPS>                    
+      --clip-id <CLIP_ID>            
+      --date <DATE>                  
+      --capture-time <CAPTURE_TIME>  
+      --source-path <SOURCE_PATH>    
+      --mode <MODE>                  [default: best_lap] [possible values: best_lap, optimal]
+      --out <OUT>                    Output file: .mov for ProRes 4444 with alpha; .png with --still
+      --source <SOURCE>              The clip the overlay goes over: its size, frame rate and timecode are used
+      --size <SIZE>                  Frame size without --source [default: 3840x2160]
+      --pre-roll <PRE_ROLL>          Seconds of empty frames before the start marker [default: 1]
+      --hold <HOLD>                  Seconds to hold the final times after the finish marker [default: 5]
+      --still <STILL>                Write only this clip frame, as an image
+      --jobs <JOBS>                  ffmpeg processes to split the render across (default: planned from cores and free memory)
+      --threads <THREADS>            Encoder threads in each (default: planned from cores and free memory)
+  -h, --help                         Print help
+--- stderr
+exit 0
+### help auto-markers
+--- stdout
+Place a clip's markers by matching its footage to a reference run (needs ffmpeg)
+
+Usage: rtimer auto-markers [OPTIONS] --clip <CLIP>
+
+Options:
+      --db <DB>
+          Path to timer YAML database [default: timer_db.yaml]
+      --reference-run <REFERENCE_RUN>
+          Stored run whose markers to copy
+      --reference-markers <REFERENCE_MARKERS>
+          Marker CSV (name,frame) for the reference clip, instead of a stored run
+      --reference-clip <REFERENCE_CLIP>
+          The reference run's clip (default: the stored run's source_path)
+      --course <COURSE>
+          Course ID (default: the reference run's)
+      --clip <CLIP>
+          The clip to place markers in
+      --out <OUT>
+          Write the marker CSV here instead of to standard output
+      --cache-dir <CACHE_DIR>
+          Where decoded clips are kept for next time (default: your cache folder)
+      --no-cache
+          Don't read or write the cache
+  -h, --help
+          Print help
+--- stderr
+exit 0
+### help overlay-text
+--- stdout
+Print final overlay text preview
+
+Usage: rtimer overlay-text [OPTIONS] --course <COURSE> --markers <MARKERS> --filename <FILENAME> --fps <FPS>
+
+Options:
+      --course <COURSE>              Course ID
+      --db <DB>                      Path to timer YAML database [default: timer_db.yaml]
+      --markers <MARKERS>            CSV with name,frame columns
+      --filename <FILENAME>          
+      --fps <FPS>                    
+      --clip-id <CLIP_ID>            
+      --date <DATE>                  
+      --capture-time <CAPTURE_TIME>  
+      --source-path <SOURCE_PATH>    
+      --mode <MODE>                  [default: best_lap] [possible values: best_lap, optimal]
+  -h, --help                         Print help
+--- stderr
+exit 0
+### help courses
+--- stdout
+List configured courses
+
+Usage: rtimer courses [OPTIONS]
+
+Options:
+      --db <DB>  Path to timer YAML database [default: timer_db.yaml]
+  -h, --help     Print help
+--- stderr
+exit 0
+### help validate-db
+--- stdout
+Validate database consistency
+
+Usage: rtimer validate-db [OPTIONS]
+
+Options:
+      --db <DB>  Path to timer YAML database [default: timer_db.yaml]
+  -h, --help     Print help
+--- stderr
+exit 0
+### help normalize-db
+--- stdout
+Fill derived fields in the database
+
+Usage: rtimer normalize-db [OPTIONS]
+
+Options:
+      --db <DB>  Path to timer YAML database [default: timer_db.yaml]
+  -h, --help     Print help
+--- stderr
+exit 0
+### help runs
+--- stdout
+List committed run records
+
+Usage: rtimer runs [OPTIONS]
+
+Options:
+      --course <COURSE>  Only show runs for this course ID
+      --db <DB>          Path to timer YAML database [default: timer_db.yaml]
+  -h, --help             Print help
+--- stderr
+exit 0
+### help overlay-payload
+--- stdout
+Print overlay payload JSON from a marker CSV
+
+Usage: rtimer overlay-payload [OPTIONS] --course <COURSE> --markers <MARKERS> --filename <FILENAME> --fps <FPS>
+
+Options:
+      --course <COURSE>              Course ID
+      --db <DB>                      Path to timer YAML database [default: timer_db.yaml]
+      --markers <MARKERS>            CSV with name,frame columns
+      --filename <FILENAME>          
+      --fps <FPS>                    
+      --clip-id <CLIP_ID>            
+      --date <DATE>                  
+      --capture-time <CAPTURE_TIME>  
+      --source-path <SOURCE_PATH>    
+      --mode <MODE>                  [default: best_lap] [possible values: best_lap, optimal]
+  -h, --help                         Print help
+--- stderr
+exit 0
+### courses --help
+--- stdout
+List configured courses
+
+Usage: rtimer courses [OPTIONS]
+
+Options:
+      --db <DB>  Path to timer YAML database [default: timer_db.yaml]
+  -h, --help     Print help
+--- stderr
+exit 0
+### courses --help extra
+--- stdout
+List configured courses
+
+Usage: rtimer courses [OPTIONS]
+
+Options:
+      --db <DB>  Path to timer YAML database [default: timer_db.yaml]
+  -h, --help     Print help
+--- stderr
+exit 0
+### courses -hx
+--- stdout
+List configured courses
+
+Usage: rtimer courses [OPTIONS]
+
+Options:
+      --db <DB>  Path to timer YAML database [default: timer_db.yaml]
+  -h, --help     Print help
+--- stderr
+exit 0
+### stats -h
+--- stdout
+Show course timing statistics
+
+Usage: rtimer stats [OPTIONS] --course <COURSE>
+
+Options:
+      --course <COURSE>  Course ID
+      --db <DB>          Path to timer YAML database [default: timer_db.yaml]
+      --json             Print machine-readable JSON
+  -h, --help             Print help
+--- stderr
+exit 0
+### stats -hV
+--- stdout
+Show course timing statistics
+
+Usage: rtimer stats [OPTIONS] --course <COURSE>
+
+Options:
+      --course <COURSE>  Course ID
+      --db <DB>          Path to timer YAML database [default: timer_db.yaml]
+      --json             Print machine-readable JSON
+  -h, --help             Print help
+--- stderr
+exit 0
+### stats --help --bogus
+--- stdout
+Show course timing statistics
+
+Usage: rtimer stats [OPTIONS] --course <COURSE>
+
+Options:
+      --course <COURSE>  Course ID
+      --db <DB>          Path to timer YAML database [default: timer_db.yaml]
+      --json             Print machine-readable JSON
+  -h, --help             Print help
+--- stderr
+exit 0
+### runs --course --help
+--- stdout
+--- stderr
+error: a value is required for '--course <COURSE>' but none was supplied
+
+For more information, try '--help'.
+exit 2
+### render -h
+--- stdout
+Render the overlay to a transparent video file (needs ffmpeg)
+
+Usage: rtimer render [OPTIONS] --course <COURSE> --markers <MARKERS> --filename <FILENAME> --fps <FPS> --out <OUT>
+
+Options:
+      --course <COURSE>              Course ID
+      --db <DB>                      Path to timer YAML database [default: timer_db.yaml]
+      --markers <MARKERS>            CSV with name,frame columns
+      --filename <FILENAME>          
+      --fps <FPS>                    
+      --clip-id <CLIP_ID>            
+      --date <DATE>                  
+      --capture-time <CAPTURE_TIME>  
+      --source-path <SOURCE_PATH>    
+      --mode <MODE>                  [default: best_lap] [possible values: best_lap, optimal]
+      --out <OUT>                    Output file: .mov for ProRes 4444 with alpha; .png with --still
+      --source <SOURCE>              The clip the overlay goes over: its size, frame rate and timecode are used
+      --size <SIZE>                  Frame size without --source [default: 3840x2160]
+      --pre-roll <PRE_ROLL>          Seconds of empty frames before the start marker [default: 1]
+      --hold <HOLD>                  Seconds to hold the final times after the finish marker [default: 5]
+      --still <STILL>                Write only this clip frame, as an image
+      --jobs <JOBS>                  ffmpeg processes to split the render across (default: planned from cores and free memory)
+      --threads <THREADS>            Encoder threads in each (default: planned from cores and free memory)
+  -h, --help                         Print help
+--- stderr
+exit 0
+### auto-markers --help
+--- stdout
+Place a clip's markers by matching its footage to a reference run (needs ffmpeg)
+
+Usage: rtimer auto-markers [OPTIONS] --clip <CLIP>
+
+Options:
+      --db <DB>
+          Path to timer YAML database [default: timer_db.yaml]
+      --reference-run <REFERENCE_RUN>
+          Stored run whose markers to copy
+      --reference-markers <REFERENCE_MARKERS>
+          Marker CSV (name,frame) for the reference clip, instead of a stored run
+      --reference-clip <REFERENCE_CLIP>
+          The reference run's clip (default: the stored run's source_path)
+      --course <COURSE>
+          Course ID (default: the reference run's)
+      --clip <CLIP>
+          The clip to place markers in
+      --out <OUT>
+          Write the marker CSV here instead of to standard output
+      --cache-dir <CACHE_DIR>
+          Where decoded clips are kept for next time (default: your cache folder)
+      --no-cache
+          Don't read or write the cache
+  -h, --help
+          Print help
+--- stderr
+exit 0
+### overlay-payload --help
+--- stdout
+Print overlay payload JSON from a marker CSV
+
+Usage: rtimer overlay-payload [OPTIONS] --course <COURSE> --markers <MARKERS> --filename <FILENAME> --fps <FPS>
+
+Options:
+      --course <COURSE>              Course ID
+      --db <DB>                      Path to timer YAML database [default: timer_db.yaml]
+      --markers <MARKERS>            CSV with name,frame columns
+      --filename <FILENAME>          
+      --fps <FPS>                    
+      --clip-id <CLIP_ID>            
+      --date <DATE>                  
+      --capture-time <CAPTURE_TIME>  
+      --source-path <SOURCE_PATH>    
+      --mode <MODE>                  [default: best_lap] [possible values: best_lap, optimal]
+  -h, --help                         Print help
+--- stderr
+exit 0
+### validate-db --help
+--- stdout
+Validate database consistency
+
+Usage: rtimer validate-db [OPTIONS]
+
+Options:
+      --db <DB>  Path to timer YAML database [default: timer_db.yaml]
+  -h, --help     Print help
+--- stderr
+exit 0
+### normalize-db -h
+--- stdout
+Fill derived fields in the database
+
+Usage: rtimer normalize-db [OPTIONS]
+
+Options:
+      --db <DB>  Path to timer YAML database [default: timer_db.yaml]
+  -h, --help     Print help
+--- stderr
+exit 0
+### --db x --help
+--- stdout
+Resolve Timer run database tools
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+Commands:
+  courses          List configured courses
+  validate-db      Validate database consistency
+  normalize-db     Fill derived fields in the database
+  runs             List committed run records
+  stats            Show course timing statistics
+  overlay-payload  Print overlay payload JSON from a marker CSV
+  overlay-text     Print final overlay text preview
+  render           Render the overlay to a transparent video file (needs ffmpeg)
+  auto-markers     Place a clip's markers by matching its footage to a reference run (needs ffmpeg)
+  help             Print this message or the help of the given subcommand(s)
+
+Options:
+      --db <DB>  Path to timer YAML database [default: timer_db.yaml]
+  -h, --help     Print help
+--- stderr
+exit 0
+### --db x stats --help
+--- stdout
+Show course timing statistics
+
+Usage: rtimer stats [OPTIONS] --course <COURSE>
+
+Options:
+      --course <COURSE>  Course ID
+      --db <DB>          Path to timer YAML database [default: timer_db.yaml]
+      --json             Print machine-readable JSON
+  -h, --help             Print help
+--- stderr
+exit 0
+### ''
+--- stdout
+--- stderr
+error: unrecognized subcommand ''
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### --db
+--- stdout
+--- stderr
+error: a value is required for '--db <DB>' but none was supplied
+
+For more information, try '--help'.
+exit 2
+### --db=
+--- stdout
+--- stderr
+error: a value is required for '--db <DB>' but none was supplied
+
+For more information, try '--help'.
+exit 2
+### --db ''
+--- stdout
+--- stderr
+error: a value is required for '--db <DB>' but none was supplied
+
+For more information, try '--help'.
+exit 2
+### --db x
+--- stdout
+--- stderr
+error: 'rtimer' requires a subcommand but one was not provided
+  [subcommands: courses, validate-db, normalize-db, runs, stats, overlay-payload, overlay-text, render, auto-markers, help]
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### --version
+--- stdout
+--- stderr
+error: unexpected argument '--version' found
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### -V
+--- stdout
+--- stderr
+error: unexpected argument '-V' found
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### --db a --version
+--- stdout
+--- stderr
+error: unexpected argument '--version' found
+
+Usage: rtimer --db <DB> <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### --staats
+--- stdout
+--- stderr
+error: unexpected argument '--staats' found
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### --cour x stats
+--- stdout
+--- stderr
+error: unexpected argument '--cour' found
+
+  tip: 'stats --course' exists
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### --cour x runs stats
+--- stdout
+--- stderr
+error: unexpected argument '--cour' found
+
+  tip: 'runs --course' exists
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### --dbb x
+--- stdout
+--- stderr
+error: unexpected argument '--dbb' found
+
+  tip: a similar argument exists: '--db'
+
+Usage: rtimer --db <DB> <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### --db a --db b courses
+--- stdout
+--- stderr
+error: the argument '--db <DB>' cannot be used multiple times
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### --db=a --hel
+--- stdout
+--- stderr
+error: unexpected argument '--hel' found
+
+  tip: a similar argument exists: '--help'
+
+Usage: rtimer --db <DB> --help <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### staats
+--- stdout
+--- stderr
+error: unrecognized subcommand 'staats'
+
+  tip: a similar subcommand exists: 'stats'
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### stat
+--- stdout
+--- stderr
+error: unrecognized subcommand 'stat'
+
+  tip: a similar subcommand exists: 'stats'
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### overlay
+--- stdout
+--- stderr
+error: unrecognized subcommand 'overlay'
+
+  tip: some similar subcommands exist: 'overlay-payload', 'overlay-text'
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### bogus
+--- stdout
+--- stderr
+error: unrecognized subcommand 'bogus'
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### ''
+--- stdout
+--- stderr
+error: unrecognized subcommand ''
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### -- courses
+--- stdout
+--- stderr
+error: unexpected argument 'courses' found
+
+  tip: subcommand 'courses' exists; to use it, remove the '--' before it
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### -- help
+--- stdout
+--- stderr
+error: unexpected argument 'help' found
+
+  tip: subcommand 'help' exists; to use it, remove the '--' before it
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### -- staats
+--- stdout
+--- stderr
+error: unrecognized subcommand 'staats'
+
+  tip: a similar subcommand exists: 'stats'
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### -x
+--- stdout
+--- stderr
+error: unexpected argument '-x' found
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### -xh
+--- stdout
+--- stderr
+error: unexpected argument '-x' found
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### - courses
+--- stdout
+--- stderr
+error: unrecognized subcommand '-'
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### help bogus
+--- stdout
+--- stderr
+error: unrecognized subcommand 'bogus'
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### help staats
+--- stdout
+--- stderr
+error: unrecognized subcommand 'staats'
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### help --help
+--- stdout
+--- stderr
+error: unrecognized subcommand '--help'
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### help -h
+--- stdout
+--- stderr
+error: unrecognized subcommand '-h'
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### help ''
+--- stdout
+--- stderr
+error: unrecognized subcommand ''
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### help stats courses
+--- stdout
+--- stderr
+error: unrecognized subcommand 'courses'
+
+Usage: rtimer stats [OPTIONS] --course <COURSE>
+
+For more information, try '--help'.
+exit 2
+### help help help
+--- stdout
+--- stderr
+error: unrecognized subcommand 'help'
+
+Usage: rtimer help [COMMAND]...
+exit 2
+### help help stats
+--- stdout
+--- stderr
+error: unrecognized subcommand 'stats'
+
+Usage: rtimer help [COMMAND]...
+exit 2
+### help stats --course
+--- stdout
+--- stderr
+error: unrecognized subcommand '--course'
+
+Usage: rtimer stats [OPTIONS] --course <COURSE>
+
+For more information, try '--help'.
+exit 2
+### --course x courses
+--- stdout
+--- stderr
+error: unexpected argument '--course' found
+
+Usage: rtimer [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+exit 2
+### courses x
+--- stdout
+--- stderr
+error: unexpected argument 'x' found
+
+Usage: rtimer courses [OPTIONS]
+
+For more information, try '--help'.
+exit 2
+### courses -- x
+--- stdout
+--- stderr
+error: unexpected argument 'x' found
+
+Usage: rtimer courses [OPTIONS]
+
+For more information, try '--help'.
+exit 2
+### courses --course x
+--- stdout
+--- stderr
+error: unexpected argument '--course' found
+
+Usage: rtimer courses [OPTIONS]
+
+For more information, try '--help'.
+exit 2
+### courses --cours x
+--- stdout
+--- stderr
+error: unexpected argument '--cours' found
+
+Usage: rtimer courses [OPTIONS]
+
+For more information, try '--help'.
+exit 2
+### courses -x
+--- stdout
+--- stderr
+error: unexpected argument '-x' found
+
+Usage: rtimer courses [OPTIONS]
+
+For more information, try '--help'.
+exit 2
+### courses --dbb x
+--- stdout
+--- stderr
+error: unexpected argument '--dbb' found
+
+  tip: a similar argument exists: '--db'
+
+Usage: rtimer courses --db <DB>
+
+For more information, try '--help'.
+exit 2
+### courses --db a --db b
+--- stdout
+--- stderr
+error: the argument '--db <DB>' cannot be used multiple times
+
+Usage: rtimer courses [OPTIONS]
+
+For more information, try '--help'.
+exit 2
+### courses --db a --db
+--- stdout
+--- stderr
+error: a value is required for '--db <DB>' but none was supplied
+
+For more information, try '--help'.
+exit 2
+### courses help
+--- stdout
+--- stderr
+error: unexpected argument 'help' found
+
+Usage: rtimer courses [OPTIONS]
+
+For more information, try '--help'.
+exit 2
+### stats ''
+--- stdout
+--- stderr
+error: unexpected argument '' found
+
+Usage: rtimer stats [OPTIONS] --course <COURSE>
+
+For more information, try '--help'.
+exit 2
+### stats --cours x
+--- stdout
+--- stderr
+error: unexpected argument '--cours' found
+
+  tip: a similar argument exists: '--course'
+
+Usage: rtimer stats --course <COURSE>
+
+For more information, try '--help'.
+exit 2
+### stats --bogus --help
+--- stdout
+--- stderr
+error: unexpected argument '--bogus' found
+
+  tip: a similar argument exists: '--course'
+
+Usage: rtimer stats --course <COURSE>
+
+For more information, try '--help'.
+exit 2
+### stats --course a --bogus
+--- stdout
+--- stderr
+error: unexpected argument '--bogus' found
+
+  tip: a similar argument exists: '--course'
+
+Usage: rtimer stats --course <COURSE>
+
+For more information, try '--help'.
+exit 2
+### stats --db x --cours y
+--- stdout
+--- stderr
+error: unexpected argument '--cours' found
+
+  tip: a similar argument exists: '--course'
+
+Usage: rtimer stats --course <COURSE> --db <DB>
+
+For more information, try '--help'.
+exit 2
+### stats -- --json
+--- stdout
+--- stderr
+error: unexpected argument '--json' found
+
+Usage: rtimer stats [OPTIONS] --course <COURSE>
+
+For more information, try '--help'.
+exit 2
+### stats --json --json --course a
+--- stdout
+--- stderr
+error: the argument '--json' cannot be used multiple times
+
+Usage: rtimer stats [OPTIONS] --course <COURSE>
+
+For more information, try '--help'.
+exit 2
+### stats --json=x --course a
+--- stdout
+--- stderr
+error: unexpected value 'x' for '--json' found; no more were expected
+
+Usage: rtimer stats --course <COURSE> --json
+
+For more information, try '--help'.
+exit 2
+### stats --json= --course a
+--- stdout
+--- stderr
+error: unexpected value '' for '--json' found; no more were expected
+
+Usage: rtimer stats --course <COURSE> --json
+
+For more information, try '--help'.
+exit 2
+### stats --hel
+--- stdout
+--- stderr
+error: unexpected argument '--hel' found
+
+  tip: a similar argument exists: '--help'
+
+Usage: rtimer stats --course <COURSE> --help
+
+For more information, try '--help'.
+exit 2
+### stats --help=x
+--- stdout
+--- stderr
+error: unexpected value 'x' for '--help' found; no more were expected
+
+Usage: rtimer stats --course <COURSE> --help
+
+For more information, try '--help'.
+exit 2
+### runs --course a --course b
+--- stdout
+--- stderr
+error: the argument '--course <COURSE>' cannot be used multiple times
+
+Usage: rtimer runs [OPTIONS]
+
+For more information, try '--help'.
+exit 2
+### runs --course a --course
+--- stdout
+--- stderr
+error: a value is required for '--course <COURSE>' but none was supplied
+
+For more information, try '--help'.
+exit 2
+### runs --cours
+--- stdout
+--- stderr
+error: unexpected argument '--cours' found
+
+  tip: a similar argument exists: '--course'
+
+Usage: rtimer runs --course <COURSE>
+
+For more information, try '--help'.
+exit 2
+### runs --curse a
+--- stdout
+--- stderr
+error: unexpected argument '--curse' found
+
+  tip: a similar argument exists: '--course'
+
+Usage: rtimer runs --course <COURSE>
+
+For more information, try '--help'.
+exit 2
+### overlay-text --course a --course b
+--- stdout
+--- stderr
+error: the argument '--course <COURSE>' cannot be used multiple times
+
+Usage: rtimer overlay-text [OPTIONS] --course <COURSE> --markers <MARKERS> --filename <FILENAME> --fps <FPS>
+
+For more information, try '--help'.
+exit 2
+### overlay-text --mode optimal --mode best_lap
+--- stdout
+--- stderr
+error: the argument '--mode <MODE>' cannot be used multiple times
+
+Usage: rtimer overlay-text [OPTIONS] --course <COURSE> --markers <MARKERS> --filename <FILENAME> --fps <FPS>
+
+For more information, try '--help'.
+exit 2
+### render --sorce x
+--- stdout
+--- stderr
+error: unexpected argument '--sorce' found
+
+  tip: a similar argument exists: '--source'
+
+Usage: rtimer render --course <COURSE> --markers <MARKERS> --filename <FILENAME> --fps <FPS> --out <OUT> --source <SOURCE>
+
+For more information, try '--help'.
+exit 2
+### render --out o --out p
+--- stdout
+--- stderr
+error: the argument '--out <OUT>' cannot be used multiple times
+
+Usage: rtimer render [OPTIONS] --course <COURSE> --markers <MARKERS> --filename <FILENAME> --fps <FPS> --out <OUT>
+
+For more information, try '--help'.
+exit 2
+### render --jobs 1 --jobs 0
+--- stdout
+--- stderr
+error: the argument '--jobs <JOBS>' cannot be used multiple times
+
+Usage: rtimer render [OPTIONS] --course <COURSE> --markers <MARKERS> --filename <FILENAME> --fps <FPS> --out <OUT>
+
+For more information, try '--help'.
+exit 2
+### render --mode fast --mode optimal
+--- stdout
+--- stderr
+error: invalid value 'fast' for '--mode <MODE>'
+  [possible values: best_lap, optimal]
+
+For more information, try '--help'.
+exit 2
+### auto-markers --reference x
+--- stdout
+--- stderr
+error: unexpected argument '--reference' found
+
+  tip: a similar argument exists: '--reference-run'
+
+Usage: rtimer auto-markers --clip <CLIP> --reference-run <REFERENCE_RUN>
+
+For more information, try '--help'.
+exit 2
+### auto-markers --clip-id x
+--- stdout
+--- stderr
+error: unexpected argument '--clip-id' found
+
+  tip: a similar argument exists: '--clip'
+
+Usage: rtimer auto-markers --clip <CLIP>
+
+For more information, try '--help'.
+exit 2
+### auto-markers --no-cache --no-cache
+--- stdout
+--- stderr
+error: the argument '--no-cache' cannot be used multiple times
+
+Usage: rtimer auto-markers [OPTIONS] --clip <CLIP>
+
+For more information, try '--help'.
+exit 2
+### runs --course
+--- stdout
+--- stderr
+error: a value is required for '--course <COURSE>' but none was supplied
+
+For more information, try '--help'.
+exit 2
+### stats --course --json
+--- stdout
+--- stderr
+error: a value is required for '--course <COURSE>' but none was supplied
+
+For more information, try '--help'.
+exit 2
+### stats --course -x
+--- stdout
+--- stderr
+error: unexpected argument '-x' found
+
+Usage: rtimer stats [OPTIONS] --course <COURSE>
+
+For more information, try '--help'.
+exit 2
+### stats --course -h
+--- stdout
+--- stderr
+error: a value is required for '--course <COURSE>' but none was supplied
+
+For more information, try '--help'.
+exit 2
+### stats --course -- x
+--- stdout
+--- stderr
+error: unexpected argument 'x' found
+
+Usage: rtimer stats [OPTIONS] --course <COURSE>
+
+For more information, try '--help'.
+exit 2
+### stats --course --
+--- stdout
+--- stderr
+error: a value is required for '--course <COURSE>' but none was supplied
+
+For more information, try '--help'.
+exit 2
+### overlay-text --mode
+--- stdout
+--- stderr
+error: a value is required for '--mode <MODE>' but none was supplied
+  [possible values: best_lap, optimal]
+
+For more information, try '--help'.
+exit 2
+### overlay-text --mode=fast
+--- stdout
+--- stderr
+error: invalid value 'fast' for '--mode <MODE>'
+  [possible values: best_lap, optimal]
+
+For more information, try '--help'.
+exit 2
+### overlay-text --mode ''
+--- stdout
+--- stderr
+error: a value is required for '--mode <MODE>' but none was supplied
+  [possible values: best_lap, optimal]
+
+For more information, try '--help'.
+exit 2
+### overlay-text --mode=
+--- stdout
+--- stderr
+error: a value is required for '--mode <MODE>' but none was supplied
+  [possible values: best_lap, optimal]
+
+For more information, try '--help'.
+exit 2
+### overlay-text --mode optimall
+--- stdout
+--- stderr
+error: invalid value 'optimall' for '--mode <MODE>'
+  [possible values: best_lap, optimal]
+
+  tip: a similar value exists: 'optimal'
+
+For more information, try '--help'.
+exit 2
+### overlay-text --mode best
+--- stdout
+--- stderr
+error: invalid value 'best' for '--mode <MODE>'
+  [possible values: best_lap, optimal]
+
+  tip: a similar value exists: 'best_lap'
+
+For more information, try '--help'.
+exit 2
+### overlay-text --mode BEST_LAP
+--- stdout
+--- stderr
+error: invalid value 'BEST_LAP' for '--mode <MODE>'
+  [possible values: best_lap, optimal]
+
+For more information, try '--help'.
+exit 2
+### overlay-text --course c --markers m --filename f --fps x
+--- stdout
+--- stderr
+error: invalid value 'x' for '--fps <FPS>': invalid float value: 'x'
+
+For more information, try '--help'.
+exit 2
+### overlay-text --course c --markers m --filename f --fps ''
+--- stdout
+--- stderr
+error: invalid value '' for '--fps <FPS>': invalid float value: ''
+
+For more information, try '--help'.
+exit 2
+### overlay-text --course c --markers m --filename f --fps=
+--- stdout
+--- stderr
+error: invalid value '' for '--fps <FPS>': invalid float value: ''
+
+For more information, try '--help'.
+exit 2
+### overlay-text --course c --markers m --filename f --fps --json
+--- stdout
+--- stderr
+error: invalid value '--json' for '--fps <FPS>': invalid float value: '--json'
+
+For more information, try '--help'.
+exit 2
+### overlay-text --course c --markers m --filename f --fps --
+--- stdout
+--- stderr
+error: invalid value '--' for '--fps <FPS>': invalid float value: '--'
+
+For more information, try '--help'.
+exit 2
+### overlay-text --course c --markers m --filename f --fps
+--- stdout
+--- stderr
+error: a value is required for '--fps <FPS>' but none was supplied
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --size 3x
+--- stdout
+--- stderr
+error: invalid value '3x' for '--size <SIZE>': size must be WIDTHxHEIGHT, both even
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --size 3
+--- stdout
+--- stderr
+error: invalid value '3' for '--size <SIZE>': size must be WIDTHxHEIGHT
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --size ''
+--- stdout
+--- stderr
+error: invalid value '' for '--size <SIZE>': size must be WIDTHxHEIGHT
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --size 1920x1081
+--- stdout
+--- stderr
+error: invalid value '1920x1081' for '--size <SIZE>': size must be WIDTHxHEIGHT, both even
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --size 0x2
+--- stdout
+--- stderr
+error: invalid value '0x2' for '--size <SIZE>': size must be WIDTHxHEIGHT, both even
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --size=-2x2
+--- stdout
+--- stderr
+error: invalid value '-2x2' for '--size <SIZE>': size must be WIDTHxHEIGHT, both even
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --size 'x2'
+--- stdout
+--- stderr
+error: invalid value 'x2' for '--size <SIZE>': size must be WIDTHxHEIGHT, both even
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --jobs 0
+--- stdout
+--- stderr
+error: invalid value '0' for '--jobs <JOBS>': 0 is not in 1..=4294967295
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --jobs ''
+--- stdout
+--- stderr
+error: invalid value '' for '--jobs <JOBS>': cannot parse integer from empty string
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --jobs x
+--- stdout
+--- stderr
+error: invalid value 'x' for '--jobs <JOBS>': invalid digit found in string
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --jobs 1x
+--- stdout
+--- stderr
+error: invalid value '1x' for '--jobs <JOBS>': invalid digit found in string
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --jobs +
+--- stdout
+--- stderr
+error: invalid value '+' for '--jobs <JOBS>': invalid digit found in string
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --jobs=-1
+--- stdout
+--- stderr
+error: invalid value '-1' for '--jobs <JOBS>': -1 is not in 1..=4294967295
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --jobs 99999999999
+--- stdout
+--- stderr
+error: invalid value '99999999999' for '--jobs <JOBS>': 99999999999 is not in 1..=4294967295
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --jobs 99999999999999999999
+--- stdout
+--- stderr
+error: invalid value '99999999999999999999' for '--jobs <JOBS>': number too large to fit in target type
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --jobs 99999999999999999999x
+--- stdout
+--- stderr
+error: invalid value '99999999999999999999x' for '--jobs <JOBS>': number too large to fit in target type
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --threads 1.5
+--- stdout
+--- stderr
+error: invalid value '1.5' for '--threads <THREADS>': invalid digit found in string
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --still x
+--- stdout
+--- stderr
+error: invalid value 'x' for '--still <STILL>': invalid digit found in string
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --still ''
+--- stdout
+--- stderr
+error: invalid value '' for '--still <STILL>': cannot parse integer from empty string
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --still -3
+--- stdout
+--- stderr
+error: unexpected argument '-3' found
+
+Usage: rtimer render [OPTIONS] --course <COURSE> --markers <MARKERS> --filename <FILENAME> --fps <FPS> --out <OUT>
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --still=-99999999999999999999
+--- stdout
+--- stderr
+error: invalid value '-99999999999999999999' for '--still <STILL>': number too small to fit in target type
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --hold x
+--- stdout
+--- stderr
+error: invalid value 'x' for '--hold <HOLD>': invalid float literal
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --hold ''
+--- stdout
+--- stderr
+error: invalid value '' for '--hold <HOLD>': cannot parse float from empty string
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --hold -1
+--- stdout
+--- stderr
+error: unexpected argument '-1' found
+
+Usage: rtimer render [OPTIONS] --course <COURSE> --markers <MARKERS> --filename <FILENAME> --fps <FPS> --out <OUT>
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --hold 1e
+--- stdout
+--- stderr
+error: invalid value '1e' for '--hold <HOLD>': invalid float literal
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --hold .
+--- stdout
+--- stderr
+error: invalid value '.' for '--hold <HOLD>': invalid float literal
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --pre-roll 1..2
+--- stdout
+--- stderr
+error: invalid value '1..2' for '--pre-roll <PRE_ROLL>': invalid float literal
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --out=
+--- stdout
+--- stderr
+error: the argument '--out <OUT>' cannot be used multiple times
+
+Usage: rtimer render [OPTIONS] --course <COURSE> --markers <MARKERS> --filename <FILENAME> --fps <FPS> --out <OUT>
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out ''
+--- stdout
+--- stderr
+error: a value is required for '--out <OUT>' but none was supplied
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1 --out o --source ''
+--- stdout
+--- stderr
+error: a value is required for '--source <SOURCE>' but none was supplied
+
+For more information, try '--help'.
+exit 2
+### auto-markers --clip ''
+--- stdout
+--- stderr
+error: a value is required for '--clip <CLIP>' but none was supplied
+
+For more information, try '--help'.
+exit 2
+### auto-markers --clip c --cache-dir=
+--- stdout
+--- stderr
+error: a value is required for '--cache-dir <CACHE_DIR>' but none was supplied
+
+For more information, try '--help'.
+exit 2
+### stats
+--- stdout
+--- stderr
+error: the following required arguments were not provided:
+  --course <COURSE>
+
+Usage: rtimer stats --course <COURSE>
+
+For more information, try '--help'.
+exit 2
+### stats --json
+--- stdout
+--- stderr
+error: the following required arguments were not provided:
+  --course <COURSE>
+
+Usage: rtimer stats --course <COURSE> --json
+
+For more information, try '--help'.
+exit 2
+### runs --course
+--- stdout
+--- stderr
+error: a value is required for '--course <COURSE>' but none was supplied
+
+For more information, try '--help'.
+exit 2
+### overlay-payload
+--- stdout
+--- stderr
+error: the following required arguments were not provided:
+  --course <COURSE>
+  --markers <MARKERS>
+  --filename <FILENAME>
+  --fps <FPS>
+
+Usage: rtimer overlay-payload --course <COURSE> --markers <MARKERS> --filename <FILENAME> --fps <FPS>
+
+For more information, try '--help'.
+exit 2
+### overlay-text --course c
+--- stdout
+--- stderr
+error: the following required arguments were not provided:
+  --markers <MARKERS>
+  --filename <FILENAME>
+  --fps <FPS>
+
+Usage: rtimer overlay-text --course <COURSE> --markers <MARKERS> --filename <FILENAME> --fps <FPS>
+
+For more information, try '--help'.
+exit 2
+### overlay-text --fps 1 --markers m
+--- stdout
+--- stderr
+error: the following required arguments were not provided:
+  --course <COURSE>
+  --filename <FILENAME>
+
+Usage: rtimer overlay-text --course <COURSE> --markers <MARKERS> --filename <FILENAME> --fps <FPS>
+
+For more information, try '--help'.
+exit 2
+### render
+--- stdout
+--- stderr
+error: the following required arguments were not provided:
+  --course <COURSE>
+  --markers <MARKERS>
+  --filename <FILENAME>
+  --fps <FPS>
+  --out <OUT>
+
+Usage: rtimer render --course <COURSE> --markers <MARKERS> --filename <FILENAME> --fps <FPS> --out <OUT>
+
+For more information, try '--help'.
+exit 2
+### render --out o --fps 1
+--- stdout
+--- stderr
+error: the following required arguments were not provided:
+  --course <COURSE>
+  --markers <MARKERS>
+  --filename <FILENAME>
+
+Usage: rtimer render --course <COURSE> --markers <MARKERS> --filename <FILENAME> --fps <FPS> --out <OUT>
+
+For more information, try '--help'.
+exit 2
+### render --course c --markers m --filename f --fps 1
+--- stdout
+--- stderr
+error: the following required arguments were not provided:
+  --out <OUT>
+
+Usage: rtimer render --course <COURSE> --markers <MARKERS> --filename <FILENAME> --fps <FPS> --out <OUT>
+
+For more information, try '--help'.
+exit 2
+### auto-markers
+--- stdout
+--- stderr
+error: the following required arguments were not provided:
+  --clip <CLIP>
+  --reference-run <REFERENCE_RUN>
+
+Usage: rtimer auto-markers --clip <CLIP> --reference-run <REFERENCE_RUN>
+
+For more information, try '--help'.
+exit 2
+### auto-markers --clip c
+--- stdout
+--- stderr
+error: the following required arguments were not provided:
+  --reference-run <REFERENCE_RUN>
+
+Usage: rtimer auto-markers --clip <CLIP> --reference-run <REFERENCE_RUN>
+
+For more information, try '--help'.
+exit 2
+### auto-markers --reference-markers b
+--- stdout
+--- stderr
+error: the following required arguments were not provided:
+  --clip <CLIP>
+  --course <COURSE>
+
+Usage: rtimer auto-markers --clip <CLIP> --course <COURSE> --reference-markers <REFERENCE_MARKERS>
+
+For more information, try '--help'.
+exit 2
+### auto-markers --clip c --reference-markers b
+--- stdout
+--- stderr
+error: the following required arguments were not provided:
+  --course <COURSE>
+
+Usage: rtimer auto-markers --clip <CLIP> --course <COURSE> --reference-markers <REFERENCE_MARKERS>
+
+For more information, try '--help'.
+exit 2
+### auto-markers --reference-markers b --clip c --out o
+--- stdout
+--- stderr
+error: the following required arguments were not provided:
+  --course <COURSE>
+
+Usage: rtimer auto-markers --clip <CLIP> --course <COURSE> --reference-markers <REFERENCE_MARKERS> --out <OUT>
+
+For more information, try '--help'.
+exit 2
+### auto-markers --clip c --reference-run a --reference-markers b
+--- stdout
+--- stderr
+error: the argument '--reference-run <REFERENCE_RUN>' cannot be used with '--reference-markers <REFERENCE_MARKERS>'
+
+Usage: rtimer auto-markers --clip <CLIP> --reference-run <REFERENCE_RUN>
+
+For more information, try '--help'.
+exit 2
+### auto-markers --reference-markers b --reference-run a --clip c
+--- stdout
+--- stderr
+error: the argument '--reference-markers <REFERENCE_MARKERS>' cannot be used with '--reference-run <REFERENCE_RUN>'
+
+Usage: rtimer auto-markers --clip <CLIP> --course <COURSE> --reference-markers <REFERENCE_MARKERS>
+
+For more information, try '--help'.
+exit 2
+### auto-markers --reference-markers b --reference-run a
+--- stdout
+--- stderr
+error: the argument '--reference-markers <REFERENCE_MARKERS>' cannot be used with '--reference-run <REFERENCE_RUN>'
+
+Usage: rtimer auto-markers --clip <CLIP> --course <COURSE> --reference-markers <REFERENCE_MARKERS>
+
+For more information, try '--help'.
+exit 2
+### auto-markers --reference-run a --reference-markers b
+--- stdout
+--- stderr
+error: the argument '--reference-run <REFERENCE_RUN>' cannot be used with '--reference-markers <REFERENCE_MARKERS>'
+
+Usage: rtimer auto-markers --clip <CLIP> --reference-run <REFERENCE_RUN>
+
+For more information, try '--help'.
+exit 2
+### auto-markers --reference-run a --reference-markers b --course x
+--- stdout
+--- stderr
+error: the argument '--reference-run <REFERENCE_RUN>' cannot be used with '--reference-markers <REFERENCE_MARKERS>'
+
+Usage: rtimer auto-markers --clip <CLIP> --reference-run <REFERENCE_RUN> --course <COURSE>
+
+For more information, try '--help'.
+exit 2
+### auto-markers --course x --reference-run a --reference-markers b
+--- stdout
+--- stderr
+error: the argument '--reference-run <REFERENCE_RUN>' cannot be used with '--reference-markers <REFERENCE_MARKERS>'
+
+Usage: rtimer auto-markers --clip <CLIP> --course <COURSE> --reference-run <REFERENCE_RUN>
+
+For more information, try '--help'.
+exit 2
+### courses
+--- stdout
+--- stderr
+exit 0
+### --db missing.yaml courses
+--- stdout
+--- stderr
+exit 0
+### courses --db missing.yaml
+--- stdout
+--- stderr
+exit 0
+### --db a courses --db missing.yaml
+--- stdout
+--- stderr
+exit 0
+### validate-db
+--- stdout
+Database OK
+--- stderr
+exit 0
+### runs --course=
+--- stdout
+--- stderr
+exit 0
+### stats --course ''
+--- stdout
+--- stderr
+Error: course not found: 
+exit 1
+### stats --course=x
+--- stdout
+--- stderr
+Error: course not found: x
+exit 1
+### --db $EX stats --course=lower_whistler_a_line
+--- stdout
+Course: Lower Whistler A-Line
+Eligible runs: 1
+Best: 0:10.010 (run_2026_05_31_001)
+Optimal: 0:10.010
+--- stderr
+exit 0
+### --db $EX overlay-text --course lower_whistler_a_line --markers $MK --filename GX010123.MP4 --fps -59.94
+--- stdout
+--- stderr
+Error: source_fps must be greater than 0
+exit 1
+### --db $EX overlay-text --course lower_whistler_a_line --markers $MK --filename GX010123.MP4 --fps=59.94 --mode=optimal
+--- stdout
+LIVE        0:10.010
+S1          0:02.002    --.---
+S2          0:02.336    --.---
+S3          0:02.586    --.---
+S4          0:03.086    --.---
+LAP         0:10.010    --.---
+--- stderr
+exit 0
+### --db $EX render --course lower_whistler_a_line --markers $MK --filename GX010123.MP4 --fps 59.94 --out o.mov --source missing.mp4
+--- stdout
+--- stderr
+Error: could not read missing.mp4: missing.mp4: No such file or directory
+exit 1
+### --db $EX render --course lower_whistler_a_line --markers $MK --filename GX010123.MP4 --fps 59.94 --out o.png --still 99999999 --hold inf --pre-roll +.5e1 --jobs +3
+--- stdout
+Wrote o.png (clip frame 99999999)
+--- stderr
+exit 0

@@ -1,0 +1,196 @@
+# rtimer argument lines for scripts/cli.sh, one per line (bash words; $EX is
+# examples/timer_db.yaml, $MK examples/markers.csv). Help, usage errors and
+# the errors that come before the database is read.
+
+# Help
+--help
+-h
+-h -V
+help
+--help help
+help help
+help stats
+help render
+help auto-markers
+help overlay-text
+help courses
+help validate-db
+help normalize-db
+help runs
+help overlay-payload
+courses --help
+courses --help extra
+courses -hx
+stats -h
+stats -hV
+stats --help --bogus
+runs --course --help
+render -h
+auto-markers --help
+overlay-payload --help
+validate-db --help
+normalize-db -h
+--db x --help
+--db x stats --help
+
+# Top level
+''
+--db
+--db=
+--db ''
+--db x
+--version
+-V
+--db a --version
+--staats
+--cour x stats
+--cour x runs stats
+--dbb x
+--db a --db b courses
+--db=a --hel
+staats
+stat
+overlay
+bogus
+''
+-- courses
+-- help
+-- staats
+-x
+-xh
+- courses
+help bogus
+help staats
+help --help
+help -h
+help ''
+help stats courses
+help help help
+help help stats
+help stats --course
+
+# Unknown and repeated arguments
+--course x courses
+courses x
+courses -- x
+courses --course x
+courses --cours x
+courses -x
+courses --dbb x
+courses --db a --db b
+courses --db a --db
+courses help
+stats ''
+stats --cours x
+stats --bogus --help
+stats --course a --bogus
+stats --db x --cours y
+stats -- --json
+stats --json --json --course a
+stats --json=x --course a
+stats --json= --course a
+stats --hel
+stats --help=x
+runs --course a --course b
+runs --course a --course
+runs --cours
+runs --curse a
+overlay-text --course a --course b
+overlay-text --mode optimal --mode best_lap
+render --sorce x
+render --out o --out p
+render --jobs 1 --jobs 0
+render --mode fast --mode optimal
+auto-markers --reference x
+auto-markers --clip-id x
+auto-markers --no-cache --no-cache
+
+# Values
+runs --course
+stats --course --json
+stats --course -x
+stats --course -h
+stats --course -- x
+stats --course --
+overlay-text --mode
+overlay-text --mode=fast
+overlay-text --mode ''
+overlay-text --mode=
+overlay-text --mode optimall
+overlay-text --mode best
+overlay-text --mode BEST_LAP
+overlay-text --course c --markers m --filename f --fps x
+overlay-text --course c --markers m --filename f --fps ''
+overlay-text --course c --markers m --filename f --fps=
+overlay-text --course c --markers m --filename f --fps --json
+overlay-text --course c --markers m --filename f --fps --
+overlay-text --course c --markers m --filename f --fps
+render --course c --markers m --filename f --fps 1 --out o --size 3x
+render --course c --markers m --filename f --fps 1 --out o --size 3
+render --course c --markers m --filename f --fps 1 --out o --size ''
+render --course c --markers m --filename f --fps 1 --out o --size 1920x1081
+render --course c --markers m --filename f --fps 1 --out o --size 0x2
+render --course c --markers m --filename f --fps 1 --out o --size=-2x2
+render --course c --markers m --filename f --fps 1 --out o --size 'x2'
+render --course c --markers m --filename f --fps 1 --out o --jobs 0
+render --course c --markers m --filename f --fps 1 --out o --jobs ''
+render --course c --markers m --filename f --fps 1 --out o --jobs x
+render --course c --markers m --filename f --fps 1 --out o --jobs 1x
+render --course c --markers m --filename f --fps 1 --out o --jobs +
+render --course c --markers m --filename f --fps 1 --out o --jobs=-1
+render --course c --markers m --filename f --fps 1 --out o --jobs 99999999999
+render --course c --markers m --filename f --fps 1 --out o --jobs 99999999999999999999
+render --course c --markers m --filename f --fps 1 --out o --jobs 99999999999999999999x
+render --course c --markers m --filename f --fps 1 --out o --threads 1.5
+render --course c --markers m --filename f --fps 1 --out o --still x
+render --course c --markers m --filename f --fps 1 --out o --still ''
+render --course c --markers m --filename f --fps 1 --out o --still -3
+render --course c --markers m --filename f --fps 1 --out o --still=-99999999999999999999
+render --course c --markers m --filename f --fps 1 --out o --hold x
+render --course c --markers m --filename f --fps 1 --out o --hold ''
+render --course c --markers m --filename f --fps 1 --out o --hold -1
+render --course c --markers m --filename f --fps 1 --out o --hold 1e
+render --course c --markers m --filename f --fps 1 --out o --hold .
+render --course c --markers m --filename f --fps 1 --out o --pre-roll 1..2
+render --course c --markers m --filename f --fps 1 --out o --out=
+render --course c --markers m --filename f --fps 1 --out ''
+render --course c --markers m --filename f --fps 1 --out o --source ''
+auto-markers --clip ''
+auto-markers --clip c --cache-dir=
+
+# Required, conflicting and requiring arguments
+stats
+stats --json
+runs --course
+overlay-payload
+overlay-text --course c
+overlay-text --fps 1 --markers m
+render
+render --out o --fps 1
+render --course c --markers m --filename f --fps 1
+auto-markers
+auto-markers --clip c
+auto-markers --reference-markers b
+auto-markers --clip c --reference-markers b
+auto-markers --reference-markers b --clip c --out o
+auto-markers --clip c --reference-run a --reference-markers b
+auto-markers --reference-markers b --reference-run a --clip c
+auto-markers --reference-markers b --reference-run a
+auto-markers --reference-run a --reference-markers b
+auto-markers --reference-run a --reference-markers b --course x
+auto-markers --course x --reference-run a --reference-markers b
+
+# Parsed fine; what's left is the database and files (none here)
+courses
+--db missing.yaml courses
+courses --db missing.yaml
+--db a courses --db missing.yaml
+validate-db
+runs --course=
+stats --course ''
+stats --course=x
+--db $EX stats --course=lower_whistler_a_line
+--db $EX overlay-text --course lower_whistler_a_line --markers $MK --filename GX010123.MP4 --fps -59.94
+--db $EX overlay-text --course lower_whistler_a_line --markers $MK --filename GX010123.MP4 --fps=59.94 --mode=optimal
+--db $EX render --course lower_whistler_a_line --markers $MK --filename GX010123.MP4 --fps 59.94 --out o.mov --source missing.mp4
+--db $EX render --course lower_whistler_a_line --markers $MK --filename GX010123.MP4 --fps 59.94 --out o.png --still 99999999 --hold inf --pre-roll +.5e1 --jobs +3
