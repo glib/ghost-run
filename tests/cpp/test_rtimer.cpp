@@ -62,7 +62,7 @@ private slots:
         Mapping z;
         z.insert(QStringLiteral("z"), Value());
         Mapping m;
-        m.insert(QStringLiteral("b"), Sequence { Value(1), Value(2.5), Value(z) });
+        m.insert(QStringLiteral("b"), Sequence {Value(1), Value(2.5), Value(z)});
         m.insert(QStringLiteral("a"), QStringLiteral("é"));
         m.insert(QStringLiteral("c"), Sequence {});
         m.insert(QStringLiteral("d"), 10.0);

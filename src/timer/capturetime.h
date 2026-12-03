@@ -19,7 +19,7 @@ inline constexpr const char *ManualSource = "manual";
 
 /// Valid `capture_time_source` values, sorted (as Python lists them).
 inline constexpr const char *Sources[]
-    = { DateFallbackSource, FilenameTimestampSource, FilesystemCreatedSource, ManualSource };
+    = {DateFallbackSource, FilenameTimestampSource, FilesystemCreatedSource, ManualSource};
 
 /// Normalizes a stored capture time to UTC `YYYY-MM-DDTHH:MM:SSZ`, accepting
 /// what Python's `datetime.fromisoformat` does (after `Z` → `+00:00`). Times

@@ -198,8 +198,8 @@ Result<RunRecord> RunRecord::fromValue(const Value &value)
     }
     r.sourceFps = *fpsValue;
     for (auto [key, field] :
-        { std::pair { u"source_path", &RunRecord::sourcePath }, std::pair { u"clip_id", &RunRecord::clipId },
-            std::pair { u"fingerprint", &RunRecord::fingerprint } }) {
+        {std::pair {u"source_path", &RunRecord::sourcePath}, std::pair {u"clip_id", &RunRecord::clipId},
+            std::pair {u"fingerprint", &RunRecord::fingerprint}}) {
         auto text = optionalText(*data, QString::fromUtf16(key));
         if (!text) {
             return std::unexpected(text.error());
@@ -234,12 +234,12 @@ Value RunRecord::toValue() const
     }
     m.insert(QStringLiteral("marker_frames"), std::move(frames));
     const std::pair<const char16_t *, const std::optional<QString> *> optional[] = {
-        { u"capture_time", &captureTime },
-        { u"capture_time_source", &captureTimeSource },
-        { u"source_path", &sourcePath },
-        { u"clip_id", &clipId },
-        { u"fingerprint", &fingerprint },
-        { u"committed_at", &committedAt },
+        {u"capture_time", &captureTime},
+        {u"capture_time_source", &captureTimeSource},
+        {u"source_path", &sourcePath},
+        {u"clip_id", &clipId},
+        {u"fingerprint", &fingerprint},
+        {u"committed_at", &committedAt},
     };
     for (const auto &[key, value] : optional) {
         if (value->has_value() && !(*value)->isEmpty()) {

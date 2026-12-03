@@ -21,12 +21,12 @@ Preview preview(const Course &course, const std::vector<RunRecord> &runs, const 
         const auto s = markers.find(a);
         const auto e = markers.find(b);
         if (s == markers.end() || e == markers.end()) {
-            return { std::nullopt, false };
+            return {std::nullopt, false};
         }
         if (fpsOk && e->second > s->second) {
-            return { double(e->second - s->second) / fps, false };
+            return {double(e->second - s->second) / fps, false};
         }
-        return { std::nullopt, true };
+        return {std::nullopt, true};
     };
     for (qsizetype i = 0; i + 1 < p.names.size(); ++i) {
         auto [seconds, outOfOrder] = span(p.names[i], p.names[i + 1]);
@@ -63,7 +63,7 @@ Preview preview(const Course &course, const std::vector<RunRecord> &runs, const 
                 ++faster;
             }
         }
-        p.rank = std::pair { faster + 1, stats.eligibleRuns.size() + 1 };
+        p.rank = std::pair {faster + 1, stats.eligibleRuns.size() + 1};
     }
     for (const QString &n : p.names) {
         if (!markers.contains(n)) {

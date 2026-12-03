@@ -146,7 +146,7 @@ Result<QString> addCourse(TimerDatabase &db, const QString &rawName, std::int64_
     while (taken(id)) {
         id = QStringLiteral("%1_%2").arg(base).arg(n++);
     }
-    db.courses.push_back({ id, name, sectorCount });
+    db.courses.push_back({id, name, sectorCount});
     return id;
 }
 

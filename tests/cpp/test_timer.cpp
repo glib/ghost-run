@@ -40,14 +40,14 @@ std::vector<RawMarker> markers(std::initializer_list<std::pair<const char *, std
 {
     std::vector<RawMarker> m;
     for (const auto &[n, v] : items) {
-        m.push_back({ QString::fromLatin1(n), v });
+        m.push_back({QString::fromLatin1(n), v});
     }
     return m;
 }
 
 Course course(const QString &id, const QString &name, std::int64_t sectors)
 {
-    return { id, name, sectors };
+    return {id, name, sectors};
 }
 
 Value yaml(const char *text)
@@ -143,12 +143,12 @@ private slots:
 
     void quotesStringsYamlReadersWouldRetype()
     {
-        for (const char *s : { "2026-05-31", "2026-05-31T23:59:59Z", "yes", "On", "off", "null", "~", "123",
-                 "1_000", "0x1F", "012", "1:30", "3.5", "1e5", ".inf", "<<", "=" }) {
+        for (const char *s : {"2026-05-31", "2026-05-31T23:59:59Z", "yes", "On", "off", "null", "~", "123",
+                 "1_000", "0x1F", "012", "1:30", "3.5", "1e5", ".inf", "<<", "="}) {
             QVERIFY2(yamlString(QString::fromLatin1(s)).startsWith(QLatin1Char('\'')), s);
         }
-        for (const char *s : { "GX010123.MP4", "Lower Whistler A-Line", "run_2026_05_31_001", "date_fallback",
-                 "S1", "GX010123.MP4:129979c14aa405e2" }) {
+        for (const char *s : {"GX010123.MP4", "Lower Whistler A-Line", "run_2026_05_31_001", "date_fallback",
+                 "S1", "GX010123.MP4:129979c14aa405e2"}) {
             QCOMPARE(yamlString(QString::fromLatin1(s)), QString::fromLatin1(s));
         }
         QCOMPARE(yamlString(QString()), QStringLiteral("''"));
@@ -219,27 +219,26 @@ private slots:
     {
         const Course c = course(QStringLiteral("course"), QStringLiteral("Course"), 4);
         auto errors = [&](const std::vector<RawMarker> &m) { return parseMarkerSnapshot(m, c).errors; };
-        QVERIFY(errors(markers({ { "S1", 200 }, { "S2", 350 }, { "S3", 500 }, { "Finish", 700 } }))
+        QVERIFY(errors(markers({{"S1", 200}, {"S2", 350}, {"S3", 500}, {"Finish", 700}}))
                 .contains(QStringLiteral("missing marker Start")));
-        QVERIFY(errors(markers({ { "Start", 100 }, { "S1", 200 }, { "S1", 210 }, { "S2", 350 }, { "S3", 500 },
-                           { "Finish", 700 } }))
-                .contains(QStringLiteral("duplicate marker S1")));
-        QVERIFY(errors(markers({ { "Start", 100 }, { "S1", 200 }, { "S2", 350 }, { "S3", 500 }, { "S4", 650 },
-                           { "Finish", 700 } }))
-                .contains(QStringLiteral("unexpected marker S4")));
         QVERIFY(errors(
-            markers({ { "Start", 100 }, { "S1", 200 }, { "S2", 190 }, { "S3", 500 }, { "Finish", 700 } }))
+            markers({{"Start", 100}, {"S1", 200}, {"S1", 210}, {"S2", 350}, {"S3", 500}, {"Finish", 700}}))
+                .contains(QStringLiteral("duplicate marker S1")));
+        QVERIFY(errors(
+            markers({{"Start", 100}, {"S1", 200}, {"S2", 350}, {"S3", 500}, {"S4", 650}, {"Finish", 700}}))
+                .contains(QStringLiteral("unexpected marker S4")));
+        QVERIFY(errors(markers({{"Start", 100}, {"S1", 200}, {"S2", 190}, {"S3", 500}, {"Finish", 700}}))
                 .contains(QStringLiteral("marker S2 frame 190 must be after S1 frame 200")));
-        QCOMPARE(errors(markers({ { "Start", 0 }, { "S1", 1 }, { "S2", 2 }, { "S3", 3 }, { "S10", 4 },
-                     { "S4", 5 }, { "Lunch", 6 }, { "Finish", 7 } })),
-            QStringList({ QStringLiteral("unexpected marker S4"), QStringLiteral("unexpected marker S10") }));
+        QCOMPARE(errors(markers({{"Start", 0}, {"S1", 1}, {"S2", 2}, {"S3", 3}, {"S10", 4}, {"S4", 5},
+                     {"Lunch", 6}, {"Finish", 7}})),
+            QStringList({QStringLiteral("unexpected marker S4"), QStringLiteral("unexpected marker S10")}));
     }
 
     void timesSectorsAndLaps()
     {
         const Course c = course(QStringLiteral("course"), QStringLiteral("Course"), 4);
         const auto s = parseMarkerSnapshot(
-            markers({ { "Start", 100 }, { "S1", 200 }, { "S2", 350 }, { "S3", 500 }, { "Finish", 700 } }), c);
+            markers({{"Start", 100}, {"S1", 200}, {"S2", 350}, {"S3", 500}, {"Finish", 700}}), c);
         QVERIFY(s.ok());
         const auto t = computeTiming(*s.snapshot, c, 100.0).value();
         QCOMPARE(t.sectors[1].durationFrames, 150);
@@ -247,7 +246,7 @@ private slots:
         QCOMPARE(formatDuration(t.lapSeconds).value(), QStringLiteral("0:06.000"));
 
         const auto s2 = parseMarkerSnapshot(
-            markers({ { "Start", 0 }, { "S1", 30 }, { "S2", 60 }, { "S3", 90 }, { "Finish", 120 } }), c);
+            markers({{"Start", 0}, {"S1", 30}, {"S2", 60}, {"S3", 90}, {"Finish", 120}}), c);
         QCOMPARE(formatDuration(computeTiming(*s2.snapshot, c, 29.97)->lapSeconds).value(),
             QStringLiteral("0:04.004"));
         QCOMPARE(formatDelta(1.204), QStringLiteral("+1.204"));
@@ -264,16 +263,15 @@ private slots:
     // --- matching ---
     void hashMatchesThePythonTool()
     {
-        QCOMPARE(
-            clipFingerprint(QStringLiteral("GX010123.MP4"),
-                frames({ { "Start", 100 }, { "S1", 220 }, { "S2", 360 }, { "S3", 515 }, { "Finish", 700 } })),
+        QCOMPARE(clipFingerprint(QStringLiteral("GX010123.MP4"),
+                     frames({{"Start", 100}, {"S1", 220}, {"S2", 360}, {"S3", 515}, {"Finish", 700}})),
             QStringLiteral("GX010123.MP4:129979c14aa405e2"));
     }
 
     void prefersClipIdThenFingerprint()
     {
-        const auto a = frames({ { "Start", 0 }, { "S1", 100 }, { "Finish", 300 } });
-        const auto b = frames({ { "Start", 0 }, { "S1", 80 }, { "Finish", 280 } });
+        const auto a = frames({{"Start", 0}, {"S1", 100}, {"Finish", 300}});
+        const auto b = frames({{"Start", 0}, {"S1", 80}, {"Finish", 280}});
         auto run = [](const QString &id, const MarkerFrames &f, const QString &clip) {
             auto r = RunRecord::make(id, QStringLiteral("course"), QStringLiteral("2026-05-31"),
                 QStringLiteral("GX010123.MP4"), 100.0, f);
@@ -282,8 +280,8 @@ private slots:
             r.committedAt = QStringLiteral("2026-05-31T10:00:00Z");
             return r;
         };
-        const std::vector<RunRecord> runs { run(QStringLiteral("run_a"), a, QStringLiteral("clip-a")),
-            run(QStringLiteral("run_b"), b, QStringLiteral("clip-b")) };
+        const std::vector<RunRecord> runs {run(QStringLiteral("run_a"), a, QStringLiteral("clip-a")),
+            run(QStringLiteral("run_b"), b, QStringLiteral("clip-b"))};
         QCOMPARE(findMatchingRun(runs, QStringLiteral("course"), QStringLiteral("GX010123.MP4"), b,
                      QStringLiteral("clip-a"))
                      ->id,
@@ -300,7 +298,7 @@ private slots:
     {
         QTemporaryDir dir;
         const QString path = dir.filePath(QStringLiteral("timer_db.yaml"));
-        const auto f = frames({ { "Start", 0 }, { "S1", 100 }, { "Finish", 300 } });
+        const auto f = frames({{"Start", 0}, {"S1", 100}, {"Finish", 300}});
         TimerDatabase db;
         db.courses.push_back(course(QStringLiteral("course"), QStringLiteral("Course"), 2));
         auto r = RunRecord::make(QStringLiteral("run_a"), QStringLiteral("course"),
@@ -413,39 +411,39 @@ private slots:
     // --- validation ---
     void reportsConsistencyErrors()
     {
-        const auto a = frames({ { "Start", 0 }, { "S1", 100 }, { "Finish", 300 } });
+        const auto a = frames({{"Start", 0}, {"S1", 100}, {"Finish", 300}});
         auto run = [](const char *id, const char *c, double fps, MarkerFrames f) {
             return RunRecord::make(QString::fromLatin1(id), QString::fromLatin1(c),
                 QStringLiteral("2026-05-31"), QStringLiteral("GX010123.MP4"), fps, std::move(f));
         };
         TimerDatabase valid;
-        valid.courses = { course(QStringLiteral("course"), QStringLiteral("Course"), 2) };
-        valid.runs = { run("run_a", "course", 100.0, a) };
+        valid.courses = {course(QStringLiteral("course"), QStringLiteral("Course"), 2)};
+        valid.runs = {run("run_a", "course", 100.0, a)};
         QVERIFY(validateDatabase(valid).isEmpty());
 
         TimerDatabase invalid;
-        invalid.courses = { course(QStringLiteral("course"), QStringLiteral("Course"), 2),
+        invalid.courses = {course(QStringLiteral("course"), QStringLiteral("Course"), 2),
             course(QStringLiteral("course"), QStringLiteral("Duplicate"), 2),
             course(QString(), QStringLiteral("Blank ID"), 2),
-            course(QStringLiteral("blank_name"), QStringLiteral(" "), 2) };
-        invalid.runs = { run("run_a", "course", 100.0, a),
-            run("run_a", "course", 100.0, frames({ { "Start", 0 }, { "Finish", 100 } })),
-            run("missing_course", "missing", 100.0, a), run("bad_fps", "course", 0.0, a) };
+            course(QStringLiteral("blank_name"), QStringLiteral(" "), 2)};
+        invalid.runs = {run("run_a", "course", 100.0, a),
+            run("run_a", "course", 100.0, frames({{"Start", 0}, {"Finish", 100}})),
+            run("missing_course", "missing", 100.0, a), run("bad_fps", "course", 0.0, a)};
         QCOMPARE(validateDatabase(invalid),
-            QStringList({ QStringLiteral("duplicate course id: course"),
+            QStringList({QStringLiteral("duplicate course id: course"),
                 QStringLiteral("course id is required"), QStringLiteral("course blank_name name is required"),
                 QStringLiteral("duplicate run id: run_a"), QStringLiteral("run run_a: missing marker S1"),
                 QStringLiteral("run missing_course references missing course missing"),
-                QStringLiteral("run bad_fps source_fps must be greater than 0") }));
+                QStringLiteral("run bad_fps source_fps must be greater than 0")}));
 
         TimerDatabase source;
         source.courses = valid.courses;
-        auto r = run("r", "course", 100.0, frames({ { "Start", 0 }, { "S1", 1 }, { "Finish", 2 } }));
+        auto r = run("r", "course", 100.0, frames({{"Start", 0}, {"S1", 1}, {"Finish", 2}}));
         r.captureTimeSource = QStringLiteral("guess");
-        source.runs = { r };
+        source.runs = {r};
         QCOMPARE(validateDatabase(source),
-            QStringList({ QStringLiteral("run r capture_time_source must be one of date_fallback, "
-                                         "filename_timestamp, filesystem_created, manual") }));
+            QStringList({QStringLiteral("run r capture_time_source must be one of date_fallback, "
+                                        "filename_timestamp, filesystem_created, manual")}));
     }
 
     // --- stats ---
@@ -458,26 +456,25 @@ private slots:
             r.committedAt = QStringLiteral("2026-05-31T10:00:00Z");
             return r;
         };
-        const auto a = frames({ { "Start", 0 }, { "S1", 100 }, { "Finish", 300 } });
-        const auto b = frames({ { "Start", 0 }, { "S1", 80 }, { "Finish", 280 } });
+        const auto a = frames({{"Start", 0}, {"S1", 100}, {"Finish", 300}});
+        const auto b = frames({{"Start", 0}, {"S1", 80}, {"Finish", 280}});
         auto uncommitted = run("run_b", b);
         uncommitted.committed = false;
         auto ignored = run("run_c", b);
         ignored.ignored = true;
-        const std::vector<RunRecord> runs { run("run_a", a), uncommitted, ignored,
-            run("run_d", frames({ { "Start", 0 }, { "Finish", 100 } })) };
+        const std::vector<RunRecord> runs {
+            run("run_a", a), uncommitted, ignored, run("run_d", frames({{"Start", 0}, {"Finish", 100}}))};
         const auto stats = computeCourseStats(c, runs);
         QCOMPARE(stats.eligibleRuns.size(), 1U);
         QCOMPARE(stats.bestLap->run->id, QStringLiteral("run_a"));
         QCOMPARE(stats.optimalSeconds, std::optional<double>(3.0));
 
-        const std::vector<RunRecord> tie { run("late", a), run("early", a) };
+        const std::vector<RunRecord> tie {run("late", a), run("early", a)};
         QCOMPARE(computeCourseStats(c, tie).bestLap->run->id, QStringLiteral("early"));
 
         const std::vector<RunRecord> mixed {
-            run("run_a", frames({ { "Start", 0 }, { "S1", 100 }, { "Finish", 300 } })),
-            run("run_b", frames({ { "Start", 0 }, { "S1", 80 }, { "Finish", 320 } }))
-        };
+            run("run_a", frames({{"Start", 0}, {"S1", 100}, {"Finish", 300}})),
+            run("run_b", frames({{"Start", 0}, {"S1", 80}, {"Finish", 320}}))};
         const auto m = computeCourseStats(c, mixed);
         QCOMPARE(m.fastestSectors[0].run->id, QStringLiteral("run_b"));
         QCOMPARE(m.fastestSectors[1].run->id, QStringLiteral("run_a"));
@@ -493,7 +490,7 @@ private slots:
         late.captureTime = QStringLiteral("2026-06-01T10:00:00Z");
         StatsOptions asOf;
         asOf.asOfCaptureTime = QStringLiteral("2026-06-01T10:00:00Z");
-        const std::vector<RunRecord> timed { early, late };
+        const std::vector<RunRecord> timed {early, late};
         const auto s = computeCourseStats(c, timed, asOf);
         QCOMPARE(s.eligibleRuns.size(), 1U);
         QCOMPARE(s.eligibleRuns[0].run->id, QStringLiteral("early"));
@@ -506,14 +503,14 @@ private slots:
         auto run = [](const char *id, const char *date, std::int64_t s1, std::int64_t finish) {
             return RunRecord::make(QString::fromLatin1(id), QStringLiteral("c"), QString::fromLatin1(date),
                 QString::fromLatin1(id) + QStringLiteral(".MP4"), 10.0,
-                frames({ { "Start", 0 }, { "S1", s1 }, { "Finish", finish } }));
+                frames({{"Start", 0}, {"S1", s1}, {"Finish", finish}}));
         };
         auto ignored = run("d", "2026-06-04", 10, 20);
         ignored.ignored = true;
         auto other = run("e", "2026-06-05", 10, 20);
         other.courseId = QStringLiteral("elsewhere");
-        const std::vector<RunRecord> runs { run("a", "2026-06-01", 100, 300), run("b", "2026-06-02", 90, 310),
-            run("c", "2026-06-03", 300, 100), ignored, other };
+        const std::vector<RunRecord> runs {run("a", "2026-06-01", 100, 300), run("b", "2026-06-02", 90, 310),
+            run("c", "2026-06-03", 300, 100), ignored, other};
         const auto board = courseBoard(c, runs);
         QStringList ids;
         for (const auto &r : board.rows) {
@@ -521,15 +518,15 @@ private slots:
         }
         QCOMPARE(ids,
             QStringList(
-                { QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("d"), QStringLiteral("c") }));
+                {QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("d"), QStringLiteral("c")}));
         QCOMPARE(board.bestLap->first, QStringLiteral("a"));
         QCOMPARE(board.bestLap->second, 30.0);
         QCOMPARE(board.optimalSeconds, std::optional<double>(29.0));
         QCOMPARE(board.rows[0].rank, std::optional<std::size_t>(1));
         QCOMPARE(board.rows[0].deltaBest, std::optional<double>(0.0));
-        QCOMPARE(board.rows[0].fastest, std::vector<bool>({ false, true }));
+        QCOMPARE(board.rows[0].fastest, std::vector<bool>({false, true}));
         QCOMPARE(board.rows[1].deltaBest, std::optional<double>(1.0));
-        QCOMPARE(board.rows[1].fastest, std::vector<bool>({ true, false }));
+        QCOMPARE(board.rows[1].fastest, std::vector<bool>({true, false}));
         QCOMPARE(board.rows[2].status, RunStatus::Ignored);
         QVERIFY(!board.rows[2].rank);
         QCOMPARE(board.rows[3].status, RunStatus::Invalid);
@@ -544,8 +541,8 @@ private slots:
         p.startFrame = 100;
         p.finishFrame = 400;
         p.sourceFps = 10.0;
-        p.markerFrames = frames({ { "Start", 100 }, { "S1", 200 }, { "Finish", 400 } });
-        p.sectorReferenceSeconds = { 12.0, 16.0 };
+        p.markerFrames = frames({{"Start", 100}, {"S1", 200}, {"Finish", 400}});
+        p.sectorReferenceSeconds = {12.0, 16.0};
         QVERIFY(!p.ghostGap(50));
         QCOMPARE(p.ghostGap(100), std::optional<double>(0.0));
         QVERIFY(near(*p.ghostGap(150), -1.0));
@@ -553,7 +550,7 @@ private slots:
         QVERIFY(near(*p.ghostGap(300), 0.0));
         QVERIFY(near(*p.ghostGap(400), 2.0));
         QVERIFY(near(*p.ghostGap(999), 2.0));
-        p.sectorReferenceSeconds = { 12.0, std::nullopt };
+        p.sectorReferenceSeconds = {12.0, std::nullopt};
         QVERIFY(!p.ghostGap(150));
     }
 
@@ -567,12 +564,10 @@ private slots:
             return r;
         };
         TimerDatabase db;
-        db.courses = { course(QStringLiteral("course"), QStringLiteral("Course"), 2) };
-        db.runs = { stored("a", "2026-05-01T10:00:00Z",
-                        frames({ { "Start", 0 }, { "S1", 100 }, { "Finish", 300 } })),
-            stored("b", "2026-05-02T10:00:00Z", frames({ { "Start", 0 }, { "S1", 150 }, { "Finish", 320 } })),
-            stored("later", "2026-07-01T10:00:00Z",
-                frames({ { "Start", 0 }, { "S1", 10 }, { "Finish", 20 } })) };
+        db.courses = {course(QStringLiteral("course"), QStringLiteral("Course"), 2)};
+        db.runs = {stored("a", "2026-05-01T10:00:00Z", frames({{"Start", 0}, {"S1", 100}, {"Finish", 300}})),
+            stored("b", "2026-05-02T10:00:00Z", frames({{"Start", 0}, {"S1", 150}, {"Finish", 320}})),
+            stored("later", "2026-07-01T10:00:00Z", frames({{"Start", 0}, {"S1", 10}, {"Finish", 20}}))};
         auto selected = [](std::vector<RawMarker> m, const char *capture) {
             SelectedRun s;
             s.courseId = QStringLiteral("course");
@@ -582,11 +577,11 @@ private slots:
             s.captureTime = QString::fromLatin1(capture);
             return s;
         };
-        const auto clip = selected(
-            markers({ { "Start", 50 }, { "S1", 140 }, { "Finish", 360 } }), "2026-06-01T10:00:00Z");
+        const auto clip
+            = selected(markers({{"Start", 50}, {"S1", 140}, {"Finish", 360}}), "2026-06-01T10:00:00Z");
         const auto best = overlayPayload(db, clip, ComparisonMode::BestLap).value();
         QVERIFY(!best.runId);
-        QCOMPARE(best.sectorReferenceSeconds, (std::vector<std::optional<double>> { 1.0, 2.0 }));
+        QCOMPARE(best.sectorReferenceSeconds, (std::vector<std::optional<double>> {1.0, 2.0}));
         QCOMPARE(best.bestLapSeconds, std::optional<double>(3.0));
         QCOMPARE(best.optimalLapSeconds, std::optional<double>(2.7));
         QCOMPARE(best.finalText(),
@@ -597,13 +592,12 @@ private slots:
                            "BEST        0:03.000\n"
                            "OPTIMAL     0:02.700"));
         const auto optimal = overlayPayload(db, clip, ComparisonMode::Optimal).value();
-        QCOMPARE(optimal.sectorReferenceSeconds, (std::vector<std::optional<double>> { 1.0, 1.7 }));
+        QCOMPARE(optimal.sectorReferenceSeconds, (std::vector<std::optional<double>> {1.0, 1.7}));
         const auto lap = optimal.rows().back();
         QVERIFY(near(*lap.deltaSeconds, 0.4));
         QCOMPARE(lap.revealFrame, 360);
 
-        auto own
-            = selected(markers({ { "Start", 0 }, { "S1", 150 }, { "Finish", 320 } }), "2026-05-02T10:00:00Z");
+        auto own = selected(markers({{"Start", 0}, {"S1", 150}, {"Finish", 320}}), "2026-05-02T10:00:00Z");
         own.filename = QStringLiteral("GX010001.MP4");
         const auto p = overlayPayload(db, own, ComparisonMode::BestLap).value();
         QCOMPARE(p.runId, std::optional<QString>(QStringLiteral("b")));
@@ -611,16 +605,16 @@ private slots:
         QCOMPARE(p.bestLapSeconds, std::optional<double>(3.0));
 
         const auto first = overlayPayload(db,
-            selected(markers({ { "Start", 0 }, { "S1", 100 }, { "Finish", 300 } }), "2026-01-01T00:00:00Z"),
+            selected(markers({{"Start", 0}, {"S1", 100}, {"Finish", 300}}), "2026-01-01T00:00:00Z"),
             ComparisonMode::BestLap)
                                .value();
-        QCOMPARE(first.sectorReferenceSeconds,
-            (std::vector<std::optional<double>> { std::nullopt, std::nullopt }));
+        QCOMPARE(
+            first.sectorReferenceSeconds, (std::vector<std::optional<double>> {std::nullopt, std::nullopt}));
         QVERIFY(first.finalText().contains(QStringLiteral("S1          0:01.000    --.---")));
         QVERIFY(!first.finalText().contains(QStringLiteral("BEST")));
 
         const auto live = overlayPayload(db,
-            selected(markers({ { "Start", 100 }, { "S1", 200 }, { "Finish", 400 } }), "2026-01-01T00:00:00Z"),
+            selected(markers({{"Start", 100}, {"S1", 200}, {"Finish", 400}}), "2026-01-01T00:00:00Z"),
             ComparisonMode::BestLap)
                               .value();
         QCOMPARE(live.elapsedSeconds(0), 0.0);
@@ -635,12 +629,12 @@ private slots:
         auto run = [](const char *id, std::int64_t s1, std::int64_t finish) {
             return RunRecord::make(QString::fromLatin1(id), QStringLiteral("c"), QStringLiteral("2026-08-17"),
                 QString::fromLatin1(id) + QStringLiteral(".MP4"), 10.0,
-                frames({ { "Start", 0 }, { "S1", s1 }, { "Finish", finish } }));
+                frames({{"Start", 0}, {"S1", s1}, {"Finish", finish}}));
         };
-        const std::vector<RunRecord> runs { run("a", 100, 300), run("b", 120, 280) };
-        auto p = preview(c, runs, frames({ { "Start", 0 }, { "S1", 90 } }), 10.0, std::nullopt);
-        QCOMPARE(p.names,
-            QStringList({ QStringLiteral("Start"), QStringLiteral("S1"), QStringLiteral("Finish") }));
+        const std::vector<RunRecord> runs {run("a", 100, 300), run("b", 120, 280)};
+        auto p = preview(c, runs, frames({{"Start", 0}, {"S1", 90}}), 10.0, std::nullopt);
+        QCOMPARE(
+            p.names, QStringList({QStringLiteral("Start"), QStringLiteral("S1"), QStringLiteral("Finish")}));
         QCOMPARE(p.next, std::optional<QString>(QStringLiteral("Finish")));
         QCOMPARE(p.sectors[0].seconds, std::optional<double>(9.0));
         QCOMPARE(p.sectors[0].deltaBest, std::optional<double>(-3.0));
@@ -648,33 +642,31 @@ private slots:
         QVERIFY(!p.sectors[1].seconds);
         QVERIFY(!p.complete && !p.rank);
 
-        const auto m = frames({ { "Start", 10 }, { "S1", 120 }, { "Finish", 300 } });
+        const auto m = frames({{"Start", 10}, {"S1", 120}, {"Finish", 300}});
         p = preview(c, runs, m, 10.0, std::nullopt);
         QVERIFY(p.complete);
         QCOMPARE(p.lapSeconds, std::optional<double>(29.0));
         QCOMPARE(p.bestLapSeconds, std::optional<double>(28.0));
         QCOMPARE(p.deltaBest, std::optional<double>(1.0));
         QCOMPARE(p.rank,
-            (std::optional<std::pair<std::size_t, std::size_t>>(
-                std::pair<std::size_t, std::size_t> { 2, 3 })));
+            (std::optional<std::pair<std::size_t, std::size_t>>(std::pair<std::size_t, std::size_t> {2, 3})));
         QVERIFY(!p.sectors[1].fastest);
         p = preview(c, runs, m, 10.0, QStringLiteral("b"));
         QCOMPARE(p.bestLapSeconds, std::optional<double>(30.0));
         QCOMPARE(p.rank,
-            (std::optional<std::pair<std::size_t, std::size_t>>(
-                std::pair<std::size_t, std::size_t> { 1, 2 })));
+            (std::optional<std::pair<std::size_t, std::size_t>>(std::pair<std::size_t, std::size_t> {1, 2})));
 
-        p = preview(c, {}, frames({ { "Start", 50 }, { "S1", 40 }, { "Finish", 30 } }), 10.0, std::nullopt);
+        p = preview(c, {}, frames({{"Start", 50}, {"S1", 40}, {"Finish", 30}}), 10.0, std::nullopt);
         QVERIFY(p.sectors[0].outOfOrder && p.lapOutOfOrder && !p.complete);
-        QCOMPARE(keepForCourse(frames({ { "Start", 1 }, { "S1", 2 }, { "S2", 3 }, { "Finish", 4 } }), c),
-            frames({ { "Start", 1 }, { "S1", 2 }, { "Finish", 4 } }));
+        QCOMPARE(keepForCourse(frames({{"Start", 1}, {"S1", 2}, {"S2", 3}, {"Finish", 4}}), c),
+            frames({{"Start", 1}, {"S1", 2}, {"Finish", 4}}));
     }
 
     // --- commit ---
     void commitsAndUpdatesRuns()
     {
         TimerDatabase d;
-        d.courses = { course(QStringLiteral("c"), QStringLiteral("C"), 2) };
+        d.courses = {course(QStringLiteral("c"), QStringLiteral("C"), 2)};
         auto clip = [](const char *name) {
             ClipInfo c;
             c.filename = QString::fromLatin1(name);
@@ -685,7 +677,7 @@ private slots:
             return c;
         };
         auto f = [](std::int64_t s1, std::int64_t finish) {
-            return frames({ { "Start", 10 }, { "S1", s1 }, { "Finish", finish } });
+            return frames({{"Start", 10}, {"S1", s1}, {"Finish", finish}});
         };
         QCOMPARE(
             commit(d, QStringLiteral("c"), clip("a.MP4"), f(100, 200), QStringLiteral("2026-11-24T10:00:00Z"))
@@ -714,7 +706,7 @@ private slots:
 
         TimerDatabase e;
         e.courses = d.courses;
-        QVERIFY(!commit(e, QStringLiteral("c"), clip("a.MP4"), frames({ { "Start", 10 }, { "Finish", 20 } }),
+        QVERIFY(!commit(e, QStringLiteral("c"), clip("a.MP4"), frames({{"Start", 10}, {"Finish", 20}}),
             QStringLiteral("t")));
         QVERIFY(!commit(e, QStringLiteral("c"), clip("a.MP4"), f(300, 200), QStringLiteral("t")));
         QVERIFY(!commit(e, QStringLiteral("zz"), clip("a.MP4"), f(100, 200), QStringLiteral("t")));
@@ -732,31 +724,31 @@ private slots:
     void editsApplyWholeOrNotAtAll()
     {
         TimerDatabase d;
-        d.courses = { course(QStringLiteral("a"), QStringLiteral("A"), 2),
+        d.courses = {course(QStringLiteral("a"), QStringLiteral("A"), 2),
             course(QStringLiteral("b"), QStringLiteral("B"), 2),
-            course(QStringLiteral("c"), QStringLiteral("C"), 3) };
-        const auto f = frames({ { "Start", 0 }, { "S1", 100 }, { "Finish", 200 } });
-        d.runs = { RunRecord::make(QStringLiteral("r1"), QStringLiteral("a"), QStringLiteral("2026-06-01"),
-                       QStringLiteral("1.MP4"), 30.0, f),
+            course(QStringLiteral("c"), QStringLiteral("C"), 3)};
+        const auto f = frames({{"Start", 0}, {"S1", 100}, {"Finish", 200}});
+        d.runs = {RunRecord::make(QStringLiteral("r1"), QStringLiteral("a"), QStringLiteral("2026-06-01"),
+                      QStringLiteral("1.MP4"), 30.0, f),
             RunRecord::make(QStringLiteral("r2"), QStringLiteral("a"), QStringLiteral("2026-06-02"),
-                QStringLiteral("2.MP4"), 30.0, f) };
-        QVERIFY(edit::moveRuns(d, { QStringLiteral("r1"), QStringLiteral("r2") }, QStringLiteral("b"))
-                .has_value());
+                QStringLiteral("2.MP4"), 30.0, f)};
+        QVERIFY(
+            edit::moveRuns(d, {QStringLiteral("r1"), QStringLiteral("r2")}, QStringLiteral("b")).has_value());
         QVERIFY(d.runs[0].courseId == QStringLiteral("b") && d.runs[1].courseId == QStringLiteral("b"));
         const TimerDatabase before = d;
-        QCOMPARE(edit::moveRuns(d, { QStringLiteral("r1") }, QStringLiteral("c")).error().kind,
+        QCOMPARE(edit::moveRuns(d, {QStringLiteral("r1")}, QStringLiteral("c")).error().kind,
             int(edit::SectorMismatch));
-        QCOMPARE(edit::moveRuns(d, { QStringLiteral("r1") }, QStringLiteral("zz")).error().message,
+        QCOMPARE(edit::moveRuns(d, {QStringLiteral("r1")}, QStringLiteral("zz")).error().message,
             QStringLiteral("no course zz"));
-        QCOMPARE(edit::moveRuns(d, { QStringLiteral("r1"), QStringLiteral("nope") }, QStringLiteral("a"))
+        QCOMPARE(edit::moveRuns(d, {QStringLiteral("r1"), QStringLiteral("nope")}, QStringLiteral("a"))
                      .error()
                      .message,
             QStringLiteral("no run nope"));
         QCOMPARE(d, before);
 
-        QVERIFY(edit::setIgnored(d, { QStringLiteral("r2") }, true).has_value());
+        QVERIFY(edit::setIgnored(d, {QStringLiteral("r2")}, true).has_value());
         QVERIFY(d.runs[1].ignored && !d.runs[0].ignored);
-        QVERIFY(edit::deleteRuns(d, { QStringLiteral("r1") }).has_value());
+        QVERIFY(edit::deleteRuns(d, {QStringLiteral("r1")}).has_value());
         QCOMPARE(d.runs.size(), 1U);
 
         QCOMPARE(edit::addCourse(d, QStringLiteral(" Lower Whistler A-Line "), 4).value(),
@@ -777,25 +769,25 @@ private slots:
     void tracksOrderHistoryAndGaps()
     {
         TimerDatabase d;
-        d.courses = { course(QStringLiteral("a"), QStringLiteral("Alpha"), 2),
+        d.courses = {course(QStringLiteral("a"), QStringLiteral("Alpha"), 2),
             course(QStringLiteral("b"), QStringLiteral("Bravo"), 2),
-            course(QStringLiteral("c"), QStringLiteral("Charlie"), 2) };
+            course(QStringLiteral("c"), QStringLiteral("Charlie"), 2)};
         auto run = [](const QString &id, const char *c, const QString &when, std::int64_t s1,
                        std::int64_t s2) {
             auto r = RunRecord::make(id, QString::fromLatin1(c), when.left(10), id + QStringLiteral(".MP4"),
-                10.0, frames({ { "Start", 0 }, { "S1", s1 * 10 }, { "Finish", (s1 + s2) * 10 } }));
+                10.0, frames({{"Start", 0}, {"S1", s1 * 10}, {"Finish", (s1 + s2) * 10}}));
             r.captureTime = when;
             return r;
         };
         auto at = [](const char *s) {
             return QDateTime::fromString(QString::fromLatin1(s), Qt::ISODate).toUTC();
         };
-        d.runs = { run(QStringLiteral("a1"), "a", QStringLiteral("2026-01-01T10:00:00Z"), 30, 30),
+        d.runs = {run(QStringLiteral("a1"), "a", QStringLiteral("2026-01-01T10:00:00Z"), 30, 30),
             run(QStringLiteral("a2"), "a", QStringLiteral("2026-01-02T10:00:00Z"), 30, 30),
             run(QStringLiteral("a3"), "a", QStringLiteral("2026-01-03T10:00:00Z"), 30, 30),
             run(QStringLiteral("b1"), "b", QStringLiteral("2026-08-01T10:00:00Z"), 40, 40),
             run(QStringLiteral("b2"), "b", QStringLiteral("2026-08-20T10:00:00Z"), 39, 42),
-            run(QStringLiteral("c1"), "c", QStringLiteral("2026-08-10T10:00:00Z"), 20, 20) };
+            run(QStringLiteral("c1"), "c", QStringLiteral("2026-08-10T10:00:00Z"), 20, 20)};
         const auto order = tracks::riddenMost(d, at("2026-08-26T12:00:00Z"));
         QCOMPARE(order[0].course.name, QStringLiteral("Bravo"));
         QCOMPARE(order[1].course.name, QStringLiteral("Charlie"));
@@ -809,10 +801,10 @@ private slots:
 
         TimerDatabase h;
         h.courses = d.courses;
-        h.runs = { run(QStringLiteral("3"), "a", QStringLiteral("2026-08-03T10:00:00Z"), 29, 30),
+        h.runs = {run(QStringLiteral("3"), "a", QStringLiteral("2026-08-03T10:00:00Z"), 29, 30),
             run(QStringLiteral("1"), "a", QStringLiteral("2026-08-01T10:00:00Z"), 31, 31),
             run(QStringLiteral("2"), "a", QStringLiteral("2026-08-02T10:00:00Z"), 32, 32),
-            run(QStringLiteral("4"), "a", QStringLiteral("2026-08-04T10:00:00Z"), 28, 30) };
+            run(QStringLiteral("4"), "a", QStringLiteral("2026-08-04T10:00:00Z"), 28, 30)};
         const auto points = tracks::history(courseBoard(h.courses[0], h.runs), h.runs);
         QStringList marks;
         for (const auto &p : points) {
@@ -820,11 +812,11 @@ private slots:
         }
         QCOMPARE(marks,
             QStringList(
-                { QStringLiteral("1*"), QStringLiteral("2"), QStringLiteral("3*"), QStringLiteral("4*") }));
+                {QStringLiteral("1*"), QStringLiteral("2"), QStringLiteral("3*"), QStringLiteral("4*")}));
 
         TimerDatabase g;
         g.courses = d.courses;
-        g.runs = { run(QStringLiteral("old"), "a", QStringLiteral("2026-01-01T10:00:00Z"), 20, 30) };
+        g.runs = {run(QStringLiteral("old"), "a", QStringLiteral("2026-01-01T10:00:00Z"), 20, 30)};
         for (int i = 0; i < 6; ++i) {
             g.runs.push_back(run(QStringLiteral("r%1").arg(i), "a",
                 QStringLiteral("2026-08-%1T10:00:00Z").arg(10 + i), 21, 33));

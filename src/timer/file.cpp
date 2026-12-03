@@ -47,7 +47,7 @@ Result<std::pair<DatabaseFile, TimerDatabase>> DatabaseFile::load(const QString 
     file.m_path = path;
     file.m_loaded = *loaded;
     file.m_knownErrors = validateDatabase(*db);
-    return std::pair { std::move(file), std::move(*db) };
+    return std::pair {std::move(file), std::move(*db)};
 }
 
 bool DatabaseFile::unchanged() const
@@ -111,7 +111,7 @@ Result<void> DatabaseFile::backup() const
     if (!QFile::copy(m_path, target)) {
         return fail(QStringLiteral("could not copy %1 to %2").arg(m_path, target));
     }
-    QStringList backups = QDir(dir).entryList({ QStringLiteral("*.yaml") }, QDir::Files, QDir::Name);
+    QStringList backups = QDir(dir).entryList({QStringLiteral("*.yaml")}, QDir::Files, QDir::Name);
     std::sort(backups.begin(), backups.end());
     const auto excess = std::max<qsizetype>(backups.size() - KeepBackups, 0);
     for (qsizetype i = 0; i < excess; ++i) {

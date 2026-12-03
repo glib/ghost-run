@@ -41,7 +41,7 @@ CourseStats computeCourseStats(
         if (!timing) {
             continue;
         }
-        out.eligibleRuns.push_back({ &run, std::move(*timing) });
+        out.eligibleRuns.push_back({&run, std::move(*timing)});
     }
     std::stable_sort(
         out.eligibleRuns.begin(), out.eligibleRuns.end(), [](const RunTiming &a, const RunTiming &b) {
@@ -81,7 +81,7 @@ CourseStats computeCourseStats(
         }
         if (bestItem != nullptr) {
             const auto &s = bestItem->timing.sectors[std::size_t(index)];
-            out.fastestSectors.push_back({ s.sector, bestItem->run, s.durationSeconds, s.durationFrames });
+            out.fastestSectors.push_back({s.sector, bestItem->run, s.durationSeconds, s.durationFrames});
         }
     }
 

@@ -155,7 +155,7 @@ std::optional<std::int64_t> radixI64(QStringView s, int radix)
 std::optional<std::uint64_t> parseUnsignedInt(QStringView scalar)
 {
     const QStringView unpositive = scalar.startsWith(u'+') ? scalar.mid(1) : scalar;
-    for (auto [prefix, radix] : { std::pair { u"0x", 16 }, std::pair { u"0o", 8 }, std::pair { u"0b", 2 } }) {
+    for (auto [prefix, radix] : {std::pair {u"0x", 16}, std::pair {u"0o", 8}, std::pair {u"0b", 2}}) {
         if (unpositive.startsWith(QStringView(prefix))) {
             const QStringView rest = unpositive.mid(2);
             if (startsWithSign(rest)) {
@@ -174,8 +174,7 @@ std::optional<std::uint64_t> parseUnsignedInt(QStringView scalar)
 
 std::optional<std::int64_t> parseNegativeInt(QStringView scalar)
 {
-    for (auto [prefix, radix] :
-        { std::pair { u"-0x", 16 }, std::pair { u"-0o", 8 }, std::pair { u"-0b", 2 } }) {
+    for (auto [prefix, radix] : {std::pair {u"-0x", 16}, std::pair {u"-0o", 8}, std::pair {u"-0b", 2}}) {
         if (scalar.startsWith(QStringView(prefix))) {
             if (auto v = radixI64(QStringLiteral("-") + scalar.mid(3).toString(), radix)) {
                 return v;

@@ -116,7 +116,7 @@ std::vector<Point> history(const CourseBoard &board, const std::vector<RunRecord
         if (!when) {
             continue;
         }
-        points.push_back({ row.runId, *when, *row.lapSeconds, false });
+        points.push_back({row.runId, *when, *row.lapSeconds, false});
     }
     std::stable_sort(points.begin(), points.end(), [](const Point &a, const Point &b) {
         if (a.when != b.when) {
@@ -172,7 +172,7 @@ std::vector<SectorGap> sectorGaps(const CourseBoard &board, const std::vector<Ru
             sum += v;
         }
         const double mean = sum / double(recent.size());
-        gaps.push_back({ i + 1, *fastest, mean, mean - *fastest });
+        gaps.push_back({i + 1, *fastest, mean, mean - *fastest});
     }
     std::stable_sort(gaps.begin(), gaps.end(), [](const SectorGap &a, const SectorGap &b) {
         if (const int c = totalCmp(b.gap, a.gap); c != 0) {

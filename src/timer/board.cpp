@@ -106,7 +106,7 @@ CourseBoard courseBoard(const Course &course, const std::vector<RunRecord> &runs
         }
     }
     if (stats.bestLap) {
-        board.bestLap = std::pair { stats.bestLap->run->id, stats.bestLap->timing.lapSeconds };
+        board.bestLap = std::pair {stats.bestLap->run->id, stats.bestLap->timing.lapSeconds};
     }
     board.optimalSeconds = stats.optimalSeconds;
     return board;

@@ -83,7 +83,7 @@ std::optional<double> parseFloat(const QString &s)
 
 Result<SelectedRun> readSelected(const Args &a)
 {
-    for (const char *required : { "course", "markers", "filename", "fps" }) {
+    for (const char *required : {"course", "markers", "filename", "fps"}) {
         if (!a.options.contains(QString::fromLatin1(required))) {
             return fail(QStringLiteral("the following required arguments were not provided: --%1")
                     .arg(QString::fromLatin1(required)));
@@ -267,7 +267,7 @@ Result<int> run(const QString &dbPath, const Args &a)
             return std::tie(x->courseId, x->date, x->id) < std::tie(y->courseId, y->date, y->id);
         });
         for (const auto *r : runs) {
-            QStringList flags { r->committed ? QStringLiteral("committed") : QStringLiteral("uncommitted") };
+            QStringList flags {r->committed ? QStringLiteral("committed") : QStringLiteral("uncommitted")};
             if (r->ignored) {
                 flags << QStringLiteral("ignored");
             }
@@ -329,11 +329,11 @@ int main(int argc, char *argv[])
         argv0 << QString::fromLocal8Bit(argv[i]);
     }
 
-    static const QStringList commands { QStringLiteral("courses"), QStringLiteral("validate-db"),
+    static const QStringList commands {QStringLiteral("courses"), QStringLiteral("validate-db"),
         QStringLiteral("normalize-db"), QStringLiteral("runs"), QStringLiteral("stats"),
-        QStringLiteral("overlay-payload"), QStringLiteral("overlay-text") };
-    static const QStringList flags { QStringLiteral("json") };
-    static const QStringList modes { QStringLiteral("best_lap"), QStringLiteral("optimal") };
+        QStringLiteral("overlay-payload"), QStringLiteral("overlay-text")};
+    static const QStringList flags {QStringLiteral("json")};
+    static const QStringList modes {QStringLiteral("best_lap"), QStringLiteral("optimal")};
 
     QString dbPath = QStringLiteral("timer_db.yaml");
     Args a;

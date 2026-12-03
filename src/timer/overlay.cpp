@@ -194,7 +194,7 @@ std::vector<OverlayRow> OverlayPayload::rows() const
 
 QString OverlayPayload::finalText() const
 {
-    QStringList lines { QStringLiteral("LIVE        %1").arg(duration(lapSeconds())) };
+    QStringList lines {QStringLiteral("LIVE        %1").arg(duration(lapSeconds()))};
     for (const auto &row : rows()) {
         lines << QStringLiteral("%1 %2   %3")
                      .arg(row.label.leftJustified(11), duration(row.durationSeconds).rightJustified(8),
@@ -259,15 +259,15 @@ QString deltaText(std::optional<double> delta)
 std::array<float, 4> deltaColor(std::optional<double> delta)
 {
     if (!delta) {
-        return { 0.72F, 0.75F, 0.8F, 1.0F };
+        return {0.72F, 0.75F, 0.8F, 1.0F};
     }
     if (*delta < 0.0) {
-        return { 0.2F, 1.0F, 0.45F, 1.0F };
+        return {0.2F, 1.0F, 0.45F, 1.0F};
     }
     if (*delta > 0.0) {
-        return { 1.0F, 0.3F, 0.25F, 1.0F };
+        return {1.0F, 0.3F, 0.25F, 1.0F};
     }
-    return { 1.0F, 0.76F, 0.18F, 1.0F };
+    return {1.0F, 0.76F, 0.18F, 1.0F};
 }
 
 } // namespace ghostrun::timer

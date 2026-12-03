@@ -29,7 +29,7 @@ ClipInfo ClipInfo::forFile(const QString &path, double sourceFps)
 
 QString originalName(const QString &name)
 {
-    for (const char *suffix : { ".mov", ".MOV" }) {
+    for (const char *suffix : {".mov", ".MOV"}) {
         if (name.endsWith(QLatin1String(suffix))) {
             QString original = name.chopped(4);
             if (original.contains(QLatin1Char('.'))) {

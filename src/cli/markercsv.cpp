@@ -131,7 +131,7 @@ Result<std::vector<timer::RawMarker>> readMarkerCsv(const QString &path)
                     .arg(row)
                     .arg(timer::py::repr(shown ? &*shown : nullptr)));
         }
-        markers.push_back({ name, *frame });
+        markers.push_back({name, *frame});
     }
     return markers;
 }

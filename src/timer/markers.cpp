@@ -24,17 +24,17 @@ bool isTimingMarker(const QString &name)
 std::tuple<int, quint64, QString> sortKey(const QString &name)
 {
     if (name == u"Start") {
-        return { 0, 0, QString() };
+        return {0, 0, QString()};
     }
     if (const auto m = sectorRe().match(name); m.hasMatch()) {
         bool ok = false;
         const quint64 n = m.captured(1).toULongLong(&ok);
-        return { 1, ok ? n : std::numeric_limits<quint64>::max(), QString() };
+        return {1, ok ? n : std::numeric_limits<quint64>::max(), QString()};
     }
     if (name == u"Finish") {
-        return { 2, 0, QString() };
+        return {2, 0, QString()};
     }
-    return { 3, 0, name };
+    return {3, 0, name};
 }
 
 } // namespace
@@ -50,7 +50,7 @@ Result<QStringList> expectedMarkerNames(const Course &course)
     if (course.sectorCount < 1) {
         return fail(QStringLiteral("sector_count must be at least 1"));
     }
-    QStringList names { QStringLiteral("Start") };
+    QStringList names {QStringLiteral("Start")};
     for (std::int64_t i = 1; i < course.sectorCount; ++i) {
         names << QStringLiteral("S%1").arg(i);
     }
@@ -133,7 +133,7 @@ std::vector<RawMarker> rawMarkers(const MarkerFrames &frames)
     std::vector<RawMarker> out;
     out.reserve(frames.size());
     for (const auto &[name, frame] : frames) {
-        out.push_back({ name, frame });
+        out.push_back({name, frame});
     }
     return out;
 }
