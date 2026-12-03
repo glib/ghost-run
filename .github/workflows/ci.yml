@@ -141,6 +141,7 @@ jobs:
     container: registry.fedoraproject.org/fedora:${{ vars.RELEASE_FEDORA || '44' }}
     env:
       TZ: America/Vancouver
+      REQUIRE_X264: "1"
     steps:
       - name: Install git
         timeout-minutes: 5
@@ -154,6 +155,14 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           grep -v '^#' packaging/dev/packages.txt | xargs dnf install -y --setopt=install_weak_deps=False make
+      # Previews are H.264 (libx264), which Fedora's ffmpeg-free leaves out:
+      # RPM Fusion's ffmpeg, so the preview and hydrate tests run here
+      # rather than skip (REQUIRE_X264).
+      - name: Install FFmpeg with libx264
+        timeout-minutes: 10
+        run: |
+          dnf install -y "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm"
+          dnf swap -y --allowerasing ffmpeg-free ffmpeg
       - run: make cpp-check
       - name: Sanitizers (ASan + UBSan)
         run: |

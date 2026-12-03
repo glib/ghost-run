@@ -126,4 +126,8 @@ QByteArray shortestDouble(double value);
 /// (`30`, `0.2`, `1000000000000000000000`).
 QString displayDouble(double value);
 
+/// Rust's `{:.N}` for an `f64`: `digits` decimals, exact ties to even
+/// (`0.25` → `0.2`), as printf in the C locale rounds.
+QString fixedDouble(double value, int digits);
+
 } // namespace ghostrun

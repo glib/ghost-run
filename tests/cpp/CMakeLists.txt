@@ -41,3 +41,6 @@ add_test(NAME app_version COMMAND ghost-run-app --version)
 set_tests_properties(app_version PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LC_ALL=C.UTF-8"
   PASS_REGULAR_EXPRESSION "(^|\n)ghost-run-next [0-9]+\\.[0-9]+\\.[0-9]+")
+ghostrun_test(test_library_media LIBS ghostrun_cards)
+target_compile_definitions(test_library_media PRIVATE GHOSTRUN_ROOT="${CMAKE_SOURCE_DIR}")
+set_tests_properties(test_library_media PROPERTIES TIMEOUT 600)

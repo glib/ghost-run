@@ -9,6 +9,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <format>
 #include <limits>
 
 namespace ghostrun {
@@ -376,6 +377,11 @@ QByteArray Json::pretty() const
     QByteArray out;
     write(out, 0);
     return out;
+}
+
+QString fixedDouble(double value, int digits)
+{
+    return QString::fromStdString(std::format("{:.{}f}", value, digits));
 }
 
 } // namespace ghostrun
