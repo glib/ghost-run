@@ -14,6 +14,9 @@ ghostrun_test(test_mainwindow LIBS ghostrun_app)
 ghostrun_test(test_timer LIBS ghostrun_timer)
 ghostrun_test(test_rtimer LIBS ghostrun_cli)
 ghostrun_test(test_render LIBS ghostrun_render Qt6::Gui)
+ghostrun_test(test_align LIBS ghostrun_align)
+target_compile_definitions(test_align PRIVATE GHOSTRUN_FIXTURES="${CMAKE_SOURCE_DIR}/tests/fixtures"
+                                              RTIMER="$<TARGET_FILE:rtimer>")
 target_compile_definitions(test_render PRIVATE GHOSTRUN_FIXTURES="${CMAKE_SOURCE_DIR}/tests/fixtures")
 
 # rtimer-next against the transcript the Rust and Python tools produced
