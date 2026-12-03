@@ -1,0 +1,5 @@
+footage_folders = []
+comparison = "best_lap"
+ghost = false
+updates = "ask"
+appearance = "dark"

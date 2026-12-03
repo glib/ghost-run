@@ -1,0 +1,24 @@
+footage_folders = [
+    "/media/a",
+    "/media/b c",
+]
+run_database = "/home/x/timer_db.yaml"
+resolve_template = "/home/x/template.drp"
+overlay_folder = "/out"
+comparison = "optimal"
+ghost = true
+resolve_container = "resolve"
+resolve_database = "Projects"
+local_copies_gb = 80
+kinds_folder = "/home/x/kinds"
+brand_kit = "/home/x/brand/brand.toml"
+previews_in_background = false
+updates = "automatic"
+appearance = "system"
+text_scale = 1.25
+high_contrast = true
+
+[window]
+width = 1400
+height = 900
+maximized = true

@@ -27,7 +27,8 @@ std::optional<QDateTime> stamp(const QString &digits)
     return QDateTime(date, time, QTimeZone::UTC);
 }
 
-/// chrono's `DateTime::parse_from_rfc3339`, as the UTC time.
+} // namespace
+
 std::optional<QDateTime> rfc3339(const QString &text)
 {
     static const QRegularExpression Re(QStringLiteral(
@@ -54,8 +55,6 @@ std::optional<QDateTime> rfc3339(const QString &text)
     }
     return t;
 }
-
-} // namespace
 
 Recorded recorded(const Candidate &c)
 {

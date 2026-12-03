@@ -16,13 +16,6 @@
 #include <thread>
 
 // `?` for a Result<void>.
-#define GR_TRY(expr)                                                                                         \
-    do {                                                                                                     \
-        if (auto tried_ = (expr); !tried_) {                                                                 \
-            return std::unexpected(std::move(tried_.error()));                                               \
-        }                                                                                                    \
-    } while (false)
-
 namespace ghostrun::ingest::pipeline {
 
 // ---- Semaphore and lanes ----

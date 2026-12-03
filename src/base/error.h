@@ -68,3 +68,25 @@ template<class T> Result<T> withContext(Result<T> result, const QString &what)
 }
 
 } // namespace ghostrun
+
+// The arguments name variables, so they can't be parenthesised.
+// NOLINTBEGIN(bugprone-macro-parentheses)
+#define GR_CONCAT_(a, b) a##b
+#define GR_CONCAT(a, b) GR_CONCAT_(a, b)
+#define GR_TRY_(expr, tried)                                                                                 \
+    do {                                                                                                     \
+        if (auto tried = (expr); !tried) {                                                                   \
+            return std::unexpected(std::move(tried.error()));                                                \
+        }                                                                                                    \
+    } while (false)
+/// Returns the error of `expr` (a `Result`) from the calling function, as Rust's `?`.
+#define GR_TRY(expr) GR_TRY_(expr, GR_CONCAT(tried_, __COUNTER__))
+
+/// `auto name = expr?;`: the value of `expr` (a `Result`), else its error returned.
+#define GR_LET(name, expr)                                                                                   \
+    auto name##_result_ = (expr);                                                                            \
+    if (!name##_result_) {                                                                                   \
+        return std::unexpected(std::move(name##_result_.error()));                                           \
+    }                                                                                                        \
+    auto name = std::move(*name##_result_)
+// NOLINTEND(bugprone-macro-parentheses)

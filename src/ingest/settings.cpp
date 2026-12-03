@@ -1,5 +1,6 @@
 #include "ingest/settings.h"
 
+#include "base/toml.h"
 #include "ingest/fd.h"
 #include "ingest/model.h"
 #include "ingest/paths.h"
@@ -12,7 +13,6 @@
 #include <cerrno>
 #include <cstdio>
 #include <fcntl.h>
-#include <toml++/toml.hpp>
 
 namespace ghostrun::ingest {
 
@@ -160,107 +160,6 @@ Result<Settings> settingsFromJson(const Json &json)
 
 namespace {
 
-bool bareKeyByte(char b)
-{
-    return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' || b == '-';
-}
-
-/// toml_writer's choice of string form (`TomlStringBuilder::as_default`) and its escapes.
-QByteArray tomlString(const QString &text)
-{
-    const QByteArray s = text.toUtf8();
-    if (std::ranges::all_of(
-            s, [](char b) { return bareKeyByte(b) || b == '.' || b == '/' || b == ' ' || b == ':'; })) {
-        return '"' + s + '"';
-    }
-    int maxSingle = 0;
-    int maxDouble = 0;
-    int single = 0;
-    int dbl = 0;
-    bool escapeCodes = false;
-    bool escape = false;
-    bool newline = false;
-    for (const char c : s) {
-        const auto b = static_cast<unsigned char>(c);
-        single = b == '\'' ? single + 1 : 0;
-        maxSingle = std::max(maxSingle, single);
-        dbl = b == '"' ? dbl + 1 : 0;
-        maxDouble = std::max(maxDouble, dbl);
-        if (b == '\\') {
-            escape = true;
-        } else if (b == '\n') {
-            newline = true;
-        } else if (b != '\t' && (b <= 0x1f || b == 0x7f)) {
-            escapeCodes = true;
-        }
-    }
-    enum class Form : std::uint8_t { Literal, Basic, MlLiteral, MlBasic };
-    Form form = Form::Basic;
-    if (!escapeCodes && !escape && maxDouble == 0 && !newline) {
-        form = Form::Basic;
-    } else if (!escapeCodes && maxSingle == 0 && !newline) {
-        form = Form::Literal;
-    } else if (!escapeCodes && !escape && maxDouble <= 2) {
-        form = Form::MlBasic;
-    } else if (!escapeCodes && maxSingle <= 2) {
-        form = Form::MlLiteral;
-    } else {
-        form = newline ? Form::MlBasic : Form::Basic;
-    }
-    const bool ml = form == Form::MlLiteral || form == Form::MlBasic;
-    const char *delimiter = form == Form::Literal ? "'"
-        : form == Form::Basic                     ? "\""
-        : form == Form::MlLiteral                 ? "'''"
-                                                  : "\"\"\"";
-    QByteArray out = delimiter;
-    if (newline && ml) {
-        out += '\n';
-    }
-    if (form == Form::Literal || form == Form::MlLiteral) {
-        out += s;
-    } else {
-        const int maxQuotes = ml ? 2 : 0;
-        int quotes = 0;
-        for (const char c : s) {
-            const auto b = static_cast<unsigned char>(c);
-            quotes = b == '"' ? quotes + 1 : 0;
-            if (b == '"' && quotes > maxQuotes) {
-                out += "\\\"";
-                // toml_writer restarts its count after an escape.
-                quotes = 0;
-                continue;
-            }
-            switch (b) {
-            case 0x8:
-                out += "\\b";
-                break;
-            case 0x9:
-                out += "\\t";
-                break;
-            case 0xa:
-                out += ml ? QByteArray("\n") : QByteArray("\\n");
-                break;
-            case 0xc:
-                out += "\\f";
-                break;
-            case 0xd:
-                out += "\\r";
-                break;
-            case 0x5c:
-                out += "\\\\";
-                break;
-            default:
-                if (b <= 0x1f || b == 0x7f) {
-                    out += "\\u" + QByteArray::number(b, 16).toUpper().rightJustified(4, '0');
-                } else {
-                    out += c;
-                }
-            }
-        }
-    }
-    return out + delimiter;
-}
-
 QByteArray tomlTable(const char *name, const Destination &d)
 {
     return QByteArray("\n[") + name + "]\npath = " + tomlString(d.path) + "\nexpected_mount = "
@@ -287,40 +186,12 @@ QByteArray Settings::toToml() const
 
 Result<Settings> Settings::fromToml(const QByteArray &text)
 {
-    toml::table table;
-    try {
-        table = toml::parse(std::string_view(text.constData(), static_cast<std::size_t>(text.size())));
-    } catch (const toml::parse_error &e) {
-        return fail(
-            QString::fromUtf8(e.description().data(), static_cast<qsizetype>(e.description().size())));
-    }
     // The same rules as the batch's JSON: read it through that.
-    Json::Object fields;
-    for (const auto &[key, node] : table) {
-        const QString k = QString::fromUtf8(key.str().data(), static_cast<qsizetype>(key.str().size()));
-        if (const auto *str = node.as_string()) {
-            fields.emplace_back(k, QString::fromStdString(str->get()));
-        } else if (const auto *integer = node.as_integer()) {
-            fields.emplace_back(k, static_cast<std::int64_t>(integer->get()));
-        } else if (const auto *real = node.as_floating_point()) {
-            fields.emplace_back(k, real->get());
-        } else if (const auto *flag = node.as_boolean()) {
-            fields.emplace_back(k, flag->get());
-        } else if (const auto *t = node.as_table()) {
-            Json::Object inner;
-            for (const auto &[ik, in] : *t) {
-                const QString name
-                    = QString::fromUtf8(ik.str().data(), static_cast<qsizetype>(ik.str().size()));
-                if (const auto *inText = in.as_string()) {
-                    inner.emplace_back(name, QString::fromStdString(inText->get()));
-                } else if (const auto *inFlag = in.as_boolean()) {
-                    inner.emplace_back(name, inFlag->get());
-                }
-            }
-            fields.emplace_back(k, std::move(inner));
-        }
+    auto json = tomlToJson(text);
+    if (!json) {
+        return std::unexpected(json.error());
     }
-    return settingsFromJson(Json(std::move(fields)));
+    return settingsFromJson(*json);
 }
 
 // ---- Folders ----

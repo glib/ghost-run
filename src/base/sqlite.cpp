@@ -217,6 +217,11 @@ bool Statement::isNull(int column) const
     return sqlite3_column_type(m_stmt, column) == SQLITE_NULL;
 }
 
+int Statement::columnCount() const
+{
+    return sqlite3_column_count(m_stmt);
+}
+
 Value Statement::value(int column) const
 {
     switch (sqlite3_column_type(m_stmt, column)) {

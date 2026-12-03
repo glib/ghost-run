@@ -1,0 +1,32 @@
+[clip_flags] clip, flag
+[clip_tags] clip, tag
+[clips] path, size, modified_ns, recorded, recorded_source, info, probe_error, machine
+"/home/me/clips/GX010150.MP4" | 2000000007 | 1788000000123456790 | "2026-05-31 09:08:07" | "metadata" | "{\"codec\":\"hevc\",\"width\":3840,\"height\":2160,\"fps_num\":30000,\"fps_den\":1001,\"frames\":6807,\"duration_seconds\":227.42686633333335,\"timecode\":\"07:52:36;12\",\"rotation\":-180,\"creation_time\":\"2026-08-17T07:52:36.000000Z\",\"has_audio\":false}" | NULL | "desk-local"
+"/home/me/clips/broken.mp4" | 3000000007 | 1788000000123456791 | NULL | "modified" | NULL | "no video stream" | "desk-local"
+"2026/2026-08-17/DJI_20260817075236_0001_D.MP4" | 1000000007 | 1788000000123456789 | "2026-08-17 07:52:36" | "filename" | "{\"codec\":\"hevc\",\"width\":3840,\"height\":2160,\"fps_num\":30000,\"fps_den\":1001,\"frames\":6806,\"duration_seconds\":227.093533,\"timecode\":\"07:52:36;12\",\"rotation\":-180,\"creation_time\":\"2026-08-17T07:52:36.000000Z\",\"has_audio\":true}" | NULL | ""
+[collection_clips] collection, clip
+[collections] id, name
+[course_references] course_id, run_id
+"course-1" | "run_1"
+[course_targets] course_id, seconds
+"course-1" | 151.5
+"course-2" | 0.1
+[drafts] path, course_id, frames, confidence, source
+"2026/2026-08-17/DJI_20260817075236_0001_D.MP4" | "course-1" | "{\"Finish\":6800,\"Start\":10}" | "{\"Finish\":0.125,\"Start\":0.8}" | "auto"
+[feature_attempts] clip, feature, outcome
+[features] id, name
+[machine_roots] machine, local_root
+"desk-local" | "/home/me/Editing"
+[ride_names] clip, name
+[strava_activities] id, name, sport, start_local, elapsed_seconds, distance_m, climb_m
+[strava_efforts] activity, segment, name, start_local, elapsed_seconds
+[strava_streams] activity, streams
+[video_items] video, position, clip, path, first_frame, frames, timer, card, caption
+[video_usage] video, source, clip, first_frame, frames
+[videos] id, title, kind, status, project, timeline, link, published, created_ms
+[clip_state] path, proxy_state, proxy_path, proxy_error, local, preview
+"/home/me/clips/GX010150.MP4" | "failed" | NULL | "proxy has 3 frames, the clip 4" | NULL | NULL
+"/home/me/clips/broken.mp4" | "" | NULL | NULL | NULL | NULL
+"2026/2026-08-17/DJI_20260817075236_0001_D.MP4" | "ready" | "/home/me/Editing/2026/Proxy/DJI.mov" | NULL | "/home/me/Editing/2026/DJI.MP4.mov" | "/cat/DJI.MP4.1000000007.preview.mov"
+[renders] run_id, clip, overlay, first_frame, timecode, fingerprint, rendered_ms
+"run_1" | "/home/me/Editing/2026/DJI.MP4.mov" | "/home/me/Editing/2026/Overlays/DJI.MP4.overlay.mov" | 30 | "07:52:37;12" | "DJI.MP4:abc" | 1788000000000
