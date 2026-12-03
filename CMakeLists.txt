@@ -33,6 +33,7 @@ include(cmake/Version.cmake)
 add_subdirectory(src/base)
 add_subdirectory(src/timer)
 add_subdirectory(src/render)
+add_subdirectory(src/align)
 add_subdirectory(src/cli)
 add_subdirectory(src/app)
 

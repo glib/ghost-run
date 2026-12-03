@@ -1,14 +1,16 @@
 // rtimer: the run-database and overlay commands, ported from the retired
 // Python CLI with the same arguments and output (tests/fixtures/golden.txt,
-// scripts/golden.sh), and render (step 2 of decision 0010). auto-markers
-// arrives with step 3.
+// scripts/golden.sh), render and auto-markers (steps 2 and 3 of decision
+// 0010).
 
+#include "align/video.h"
 #include "base/version.h"
 #include "cli/markercsv.h"
 #include "cli/pyjson.h"
 #include "render/job.h"
 #include "timer/capturetime.h"
 #include "timer/database.h"
+#include "timer/markers.h"
 #include "timer/matching.h"
 #include "timer/overlay.h"
 #include "timer/py.h"
@@ -16,6 +18,8 @@
 #include "timer/timing.h"
 #include "timer/validation.h"
 
+#include <QElapsedTimer>
+#include <QFile>
 #include <QHash>
 #include <QRegularExpression>
 #include <QStringList>
@@ -57,6 +61,7 @@ Commands:
   overlay-payload  Print overlay payload JSON from a marker CSV
   overlay-text     Print final overlay text preview
   render           Render the overlay to a transparent video file (needs ffmpeg)
+  auto-markers     Place a clip's markers by matching its footage to a reference run (needs ffmpeg)
 
 Options:
       --db <DB>  Path to timer YAML database [default: timer_db.yaml]
@@ -330,6 +335,193 @@ Result<int> renderCommand(const OverlayPayload &payload, const Args &a)
     return 0;
 }
 
+/// Confidence below this is flagged for checking by eye.
+constexpr double CheckBelow = 0.3;
+
+/// `{:>w.p}`.
+QString fixed(double v, int width, int precision)
+{
+    return QString::number(v, 'f', precision).rightJustified(width);
+}
+
+/// `rtimer auto-markers`: places a new clip's markers from a reference run
+/// and writes them as a marker CSV (`name,frame,confidence`), ready for
+/// `overlay-text`, `render` or checking by eye.
+Result<int> autoMarkersCommand(const TimerDatabase &db, const Args &a)
+{
+    auto opt = [&](const char *key) -> std::optional<QString> {
+        const QString k = QString::fromLatin1(key);
+        return a.options.contains(k) ? std::optional<QString>(a.options.value(k)) : std::nullopt;
+    };
+    const auto referenceRun = opt("reference-run");
+    const auto referenceMarkers = opt("reference-markers");
+    const auto courseArg = opt("course");
+    if (!opt("clip")) {
+        return fail(QStringLiteral("the following required arguments were not provided: --clip <CLIP>"));
+    }
+    if (referenceRun && referenceMarkers) {
+        return fail(QStringLiteral("the argument '--reference-run <REFERENCE_RUN>' cannot be used with "
+                                   "'--reference-markers <REFERENCE_MARKERS>'"));
+    }
+    if (!referenceRun && !referenceMarkers) {
+        return fail(QStringLiteral("the following required arguments were not provided: --reference-run "
+                                   "<REFERENCE_RUN>"));
+    }
+    if (referenceMarkers && !courseArg) {
+        return fail(QStringLiteral("the following required arguments were not provided: --course <COURSE>"));
+    }
+    const QString clipPath = *opt("clip");
+
+    // The course, the reference markers, its clip, and the stored run's fps.
+    const Course *course = nullptr;
+    MarkerSnapshot reference;
+    QString referenceClip;
+    std::optional<double> referenceFps;
+    if (referenceRun) {
+        const RunRecord *run = db.runById(*referenceRun);
+        if (run == nullptr) {
+            return fail(QStringLiteral("run not found: %1").arg(*referenceRun));
+        }
+        if (courseArg && *courseArg != run->courseId) {
+            return fail(QStringLiteral("run %1 is on course %2, not %3")
+                    .arg(*referenceRun, run->courseId, *courseArg));
+        }
+        auto c = db.courseById(run->courseId);
+        if (!c) {
+            return std::unexpected(c.error());
+        }
+        course = *c;
+        const auto snapshot = parseMarkerSnapshot(rawMarkers(run->markerFrames), *course);
+        if (!snapshot.ok()) {
+            return fail(snapshot.message());
+        }
+        reference = *snapshot.snapshot;
+        if (auto clip = opt("reference-clip")) {
+            referenceClip = *clip;
+        } else if (run->sourcePath && !run->sourcePath->isEmpty()) {
+            referenceClip = *run->sourcePath;
+        } else {
+            return fail(QStringLiteral("run %1 has no source_path; give its clip with --reference-clip")
+                    .arg(*referenceRun));
+        }
+        referenceFps = run->sourceFps;
+    } else {
+        auto c = db.courseById(*courseArg);
+        if (!c) {
+            return std::unexpected(c.error());
+        }
+        course = *c;
+        const auto markers = cli::readMarkerCsv(*referenceMarkers);
+        if (!markers) {
+            return std::unexpected(markers.error());
+        }
+        const auto snapshot = parseMarkerSnapshot(*markers, *course);
+        if (!snapshot.ok()) {
+            return fail(snapshot.message());
+        }
+        reference = *snapshot.snapshot;
+        const auto clip = opt("reference-clip");
+        if (!clip) {
+            return fail(QStringLiteral("--reference-markers needs --reference-clip"));
+        }
+        referenceClip = *clip;
+    }
+
+    const auto names = expectedMarkerNames(*course);
+    if (!names) {
+        return std::unexpected(names.error());
+    }
+    std::vector<std::pair<QString, std::int64_t>> markers;
+    for (const QString &n : *names) {
+        markers.emplace_back(n, reference.frames.at(n));
+    }
+
+    std::optional<QString> cache;
+    if (!a.flags.contains(QStringLiteral("no-cache"))) {
+        cache = opt("cache-dir");
+        if (!cache) {
+            cache = align::defaultCacheDir();
+        }
+    }
+    QElapsedTimer began;
+    began.start();
+    err() << "Reading " << referenceClip << " ...\n";
+    err().flush();
+    const auto referenceFrames = align::readFrames(referenceClip, cache);
+    if (!referenceFrames) {
+        return std::unexpected(referenceFrames.error());
+    }
+    err() << "Reading " << clipPath << " ...\n";
+    err().flush();
+    const auto clipFrames = align::readFrames(clipPath, cache);
+    if (!clipFrames) {
+        return std::unexpected(clipFrames.error());
+    }
+    const double readSecs = double(began.nsecsElapsed()) / 1e9;
+    began.restart();
+    const auto alignment = align::align(*referenceFrames, markers, *clipFrames);
+    if (!alignment) {
+        return std::unexpected(alignment.error());
+    }
+    err() << "Read in " << QString::number(readSecs, 'f', 1) << " s, matched in "
+          << QString::number(double(began.nsecsElapsed()) / 1e9, 'f', 1) << " s.\n";
+
+    QString csv = QStringLiteral("name,frame,confidence\n");
+    for (const auto &m : alignment->markers) {
+        csv += QStringLiteral("%1,%2,%3\n")
+                   .arg(m.name)
+                   .arg(m.frame)
+                   .arg(QString::number(m.confidence, 'f', 2));
+    }
+    if (const auto path = opt("out")) {
+        QFile f(*path);
+        const QByteArray bytes = csv.toUtf8();
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(bytes) != bytes.size()) {
+            return fail(QStringLiteral("could not write %1: %2").arg(*path, f.errorString()));
+        }
+    } else {
+        out() << csv;
+    }
+
+    // A readable summary: how well the clip matched, each marker, and the
+    // sector times against the reference's.
+    const double cost = alignment->matchCost;
+    const char *quality = cost < 0.3 ? "good" : cost < 0.5 ? "fair" : "poor: is this run in the clip?";
+    err() << "Match " << QString::number(cost, 'f', 2) << " (" << quality
+          << "; 0 is identical footage, 1 unrelated)\n";
+    for (const auto &m : alignment->markers) {
+        err() << "  " << m.name.leftJustified(8) << " frame " << QString::number(m.frame).rightJustified(7)
+              << "  confidence " << QString::number(m.confidence, 'f', 2)
+              << (m.confidence < CheckBelow ? "  <- check" : "") << '\n';
+    }
+    std::vector<RawMarker> placed;
+    for (const auto &m : alignment->markers) {
+        placed.push_back({m.name, m.frame});
+    }
+    const auto snapshot = parseMarkerSnapshot(placed, *course);
+    Result<TimingResult> timing = snapshot.ok() ? computeTiming(*snapshot.snapshot, *course, clipFrames->fps)
+                                                : std::unexpected(Error(snapshot.message()));
+    const auto referenceTiming
+        = computeTiming(reference, *course, referenceFps.value_or(referenceFrames->fps));
+    if (timing && referenceTiming) {
+        err() << "Sectors (against the reference run):\n";
+        for (std::size_t i = 0; i < timing->sectors.size() && i < referenceTiming->sectors.size(); ++i) {
+            const auto &s = timing->sectors[i];
+            err() << "  S" << QString::number(s.sector).leftJustified(7) << ' '
+                  << fixed(s.durationSeconds, 9, 3) << " s  "
+                  << formatDelta(s.durationSeconds - referenceTiming->sectors[i].durationSeconds) << '\n';
+        }
+        err() << "  LAP      " << fixed(timing->lapSeconds, 9, 3) << " s  "
+              << formatDelta(timing->lapSeconds - referenceTiming->lapSeconds) << '\n';
+    } else if (!timing) {
+        err() << "The placed markers don't make a valid run: " << timing.error().message << '\n';
+    } else {
+        err() << "The reference run isn't valid: " << referenceTiming.error().message << '\n';
+    }
+    err().flush();
+    return 0;
+}
+
 Result<int> run(const QString &dbPath, const Args &a)
 {
     auto loaded = TimerDatabase::load(dbPath);
@@ -438,6 +630,8 @@ Result<int> run(const QString &dbPath, const Args &a)
             return std::unexpected(payload.error());
         }
         return renderCommand(*payload, a);
+    } else if (cmd == u"auto-markers") {
+        return autoMarkersCommand(db, a);
     }
     return 0;
 }
@@ -455,8 +649,9 @@ int main(int argc, char *argv[])
 
     static const QStringList commands {QStringLiteral("courses"), QStringLiteral("validate-db"),
         QStringLiteral("normalize-db"), QStringLiteral("runs"), QStringLiteral("stats"),
-        QStringLiteral("overlay-payload"), QStringLiteral("overlay-text"), QStringLiteral("render")};
-    static const QStringList flags {QStringLiteral("json")};
+        QStringLiteral("overlay-payload"), QStringLiteral("overlay-text"), QStringLiteral("render"),
+        QStringLiteral("auto-markers")};
+    static const QStringList flags {QStringLiteral("json"), QStringLiteral("no-cache")};
     static const QStringList modes {QStringLiteral("best_lap"), QStringLiteral("optimal")};
 
     QString dbPath = QStringLiteral("timer_db.yaml");
