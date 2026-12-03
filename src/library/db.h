@@ -4,10 +4,12 @@
 // written once, in the SQL SQLite and Postgres share: parameters `$1`, `$2`…
 // (each may appear more than once), upserts with `ON CONFLICT`, new ids from
 // `RETURNING id`, `lower(x) = lower($1)` for case-insensitive matching. The
-// shared catalog's Postgres connection comes with the shared catalog (step 8).
+// same calls run on this machine's SQLite file or the shared catalog's
+// Postgres server (`library/shared.h`).
 
 #include "base/error.h"
 #include "base/sqlite.h"
+#include "library/pg.h"
 
 #include <QString>
 #include <cstdint>
@@ -83,17 +85,27 @@ private:
     std::vector<Value> m_values;
 };
 
-/// A connection: a SQLite file (a Postgres server comes with step 8).
+/// A connection: a SQLite file, or a Postgres server.
 class Db {
 public:
     /// A SQLite file, made if it isn't there, in WAL mode.
     static Result<Db> sqlite(const QString &path);
     /// A SQLite file opened only for reading; writes are refused with `why`.
     static Result<Db> sqliteReadOnly(const QString &path, const QString &why);
+    /// A Postgres connection, which goes back to `pool` under `key` when
+    /// this is dropped.
+    static Db postgres(pg::Connection conn, pg::Pool *pool, QString key);
+
+    Db() = default;
+    ~Db();
+    Db(Db &&) noexcept = default;
+    Db &operator=(Db &&) noexcept = default;
+    Db(const Db &) = delete;
+    Db &operator=(const Db &) = delete;
 
     /// Why writes are refused, if they are.
     [[nodiscard]] const std::optional<QString> &readOnly() const { return m_readOnly; }
-    [[nodiscard]] bool isPostgres() const { return false; }
+    [[nodiscard]] bool isPostgres() const { return m_pg.has_value(); }
     /// The SQLite connection, for what only SQLite has (`PRAGMA`s, table
     /// definitions, `VACUUM INTO`).
     Result<sqlite::Database *> sqliteConn();
@@ -116,8 +128,13 @@ private:
     Result<void> writable() const;
     Result<sqlite::Statement> prepare(const QString &sql, const std::vector<Param> &params);
 
+    Result<pg::Result_> pgExec(const QString &sql, const std::vector<Param> &params);
+
     sqlite::Database m_db;
     std::optional<QString> m_readOnly;
+    std::optional<pg::Connection> m_pg;
+    pg::Pool *m_pool = nullptr;
+    QString m_key;
 };
 
 /// `$1` → `?1`: SQLite reads `$1` as a parameter *named* `$1`, numbered by

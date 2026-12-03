@@ -116,6 +116,10 @@ public:
     /// A library whose clips under `nas` are stored by their path in it. Its
     /// machine file is beside it (`<name>.machine.sqlite3`).
     static Result<Library> openIn(const QString &path, const std::optional<QString> &nas);
+    /// The library in the data folder, with Import's archive folder as the
+    /// footage root: the shared catalog if this machine shares it
+    /// (`library/shared.h`, where this is defined), else its own.
+    static Result<Library> openDefault();
     /// A library with its machine file at `machineFile`, as machine `machine`.
     static Result<Library> openWith(const QString &path, const QString &machineFile,
         const std::optional<QString> &nas, const QString &machine);
