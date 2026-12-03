@@ -1,0 +1,14 @@
+footage_folders = [
+    """/media/it's "x"""",
+    'C:\clips',
+]
+comparison = "best_lap"
+ghost = false
+updates = "off"
+appearance = "light"
+text_scale = 2.0
+
+[window]
+width = -1
+height = 0
+maximized = false

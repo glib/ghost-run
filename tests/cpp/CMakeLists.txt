@@ -21,6 +21,8 @@ target_compile_definitions(test_render PRIVATE GHOSTRUN_FIXTURES="${CMAKE_SOURCE
 ghostrun_test(test_ingest LIBS ghostrun_ingest)
 target_compile_definitions(test_ingest PRIVATE GHOSTRUN_FIXTURES="${CMAKE_SOURCE_DIR}/tests/fixtures")
 ghostrun_test(test_ingest_media LIBS ghostrun_ingest)
+ghostrun_test(test_library LIBS ghostrun_library)
+target_compile_definitions(test_library PRIVATE GHOSTRUN_FIXTURES="${CMAKE_SOURCE_DIR}/tests/fixtures")
 set_tests_properties(test_ingest_media PROPERTIES TIMEOUT 600)
 ghostrun_test(test_rtimer_render)
 target_compile_definitions(test_rtimer_render PRIVATE GHOSTRUN_ROOT="${CMAKE_SOURCE_DIR}"

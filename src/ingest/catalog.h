@@ -6,6 +6,7 @@
 #include "ingest/model.h"
 
 #include <QDateTime>
+#include <optional>
 
 namespace ghostrun::ingest {
 
@@ -18,6 +19,8 @@ struct Recorded {
 /// "MP4", or "No extension".
 QString fileType(const Candidate &c);
 Recorded recorded(const Candidate &c);
+/// chrono's `DateTime::parse_from_rfc3339`, as the UTC time.
+std::optional<QDateTime> rfc3339(const QString &text);
 /// chrono's `NaiveDateTime` text: "2026-08-26 18:42:26".
 QString naiveText(const QDateTime &date);
 

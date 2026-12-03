@@ -75,6 +75,7 @@ public:
     [[nodiscard]] QString text(int column) const;
     [[nodiscard]] bool isNull(int column) const;
     [[nodiscard]] Value value(int column) const;
+    [[nodiscard]] int columnCount() const;
 
 private:
     friend class Database;
