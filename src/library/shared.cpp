@@ -526,7 +526,7 @@ QString Config::key() const
 
 pg::Params Config::params() const
 {
-    return pg::Params {host, port, database, user, password, ConnectTimeout};
+    return pg::Params {host, port, database, user, password, ConnectTimeout, QStringLiteral("ghost-run")};
 }
 
 QString configPath()
