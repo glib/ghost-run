@@ -17,9 +17,12 @@ if ! "$ENGINE" image inspect "$TAG" > /dev/null 2>&1; then
   "$ENGINE" build -q -t "$TAG" -f "$ROOT/packaging/dev/Containerfile" "$ROOT/packaging/dev" > /dev/null
 fi
 
+# The container keeps its own build tree (build/container/<preset> outside):
+# its CMake caches name Fedora's libraries, the devbox's name Debian's.
+mkdir -p "$ROOT/build/container"
+mounts=(-v "$ROOT:$ROOT" -v "$ROOT/build/container:$ROOT/build")
 # A worktree's git data lives in the main checkout: mount that too, so
 # `git describe` (the version) works inside.
-mounts=(-v "$ROOT:$ROOT")
 common=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
 case "$common" in
   "" | "$ROOT"/*) ;;
