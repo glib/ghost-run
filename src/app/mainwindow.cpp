@@ -131,6 +131,7 @@ MainWindow::MainWindow(QWidget *parent)
     m_dock->hide();
     connect(m_dock, &QDockWidget::visibilityChanged, this,
         [this](bool) { m_jobsButton->setChecked(jobsShown()); });
+    connect(m_drawer, &JobsDrawer::wantSettings, this, [this] { openSettings(); });
     connect(m_drawer, &JobsDrawer::activityChanged, this, [this](const QString &text) {
         m_activity->setText(text);
         m_activity->setVisible(!text.isEmpty());

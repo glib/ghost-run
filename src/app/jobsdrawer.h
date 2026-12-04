@@ -4,13 +4,18 @@
 // window's right edge, opened from the sidebar's Jobs row or Ctrl+J. It
 // lists the pages' tasks (the Library's copies, proxies, previews and marker
 // placing, the Videos page bringing footage back), each with its progress
-// and Stop. The overlay render queue and sends to Resolve join it with
-// Tracks (step 13 of decision 0010).
+// and Stop, then the overlay render queue (renderqueue.h): runs sent from
+// the Library or Tracks, or every run whose overlay is missing or out of
+// date, rendered one at a time. Sends to Resolve join it with the Videos page
+// (step 14 of decision 0010).
 
+#include "app/renderqueue.h"
 #include "app/shared.h"
 
 #include <QString>
 #include <QWidget>
+#include <atomic>
+#include <memory>
 #include <vector>
 
 class QLabel;
@@ -19,6 +24,8 @@ class QPushButton;
 class QVBoxLayout;
 
 namespace ghostrun::app {
+
+class Runner;
 
 /// The sidebar's summary: the pages' running tasks (one by its title, more
 /// as "N running"), then the renders' own summary, joined by " · ".
@@ -29,12 +36,32 @@ class JobsDrawer : public QWidget {
 
 public:
     explicit JobsDrawer(Shared *shared, QWidget *parent = nullptr);
+    ~JobsDrawer() override;
+    JobsDrawer(const JobsDrawer &) = delete;
+    JobsDrawer &operator=(const JobsDrawer &) = delete;
+    JobsDrawer(JobsDrawer &&) = delete;
+    JobsDrawer &operator=(JobsDrawer &&) = delete;
 
     /// The short summary for the sidebar's Jobs row ("" when idle).
     [[nodiscard]] QString activity() const;
 
+    /// The overlays queued, rendering or rendered.
+    [[nodiscard]] const std::vector<renders::Item> &renderItems() const { return m_items; }
+    /// The render queue's footer.
+    [[nodiscard]] QString renderStatus() const;
+    /// Queues every counted run whose overlay is missing or out of date.
+    void addUnrendered();
+    /// Renders what's waiting.
+    void startRenders();
+    /// Stops the render running; the rest wait.
+    void stopRenders();
+    /// Takes finished renders off the list.
+    void clearRenders();
+
 signals:
     void activityChanged(const QString &text);
+    /// "Change…": the window opens Settings.
+    void wantSettings();
 
 private:
     struct Row {
@@ -47,12 +74,37 @@ private:
 
     void showTasks();
     Row taskRow(const Task &t);
+    QWidget *buildRenders(QWidget *parent);
+    void queueRuns(const QStringList &ids);
+    /// Starts the next waiting render, if rendering and none is running.
+    void next();
+    void rendered(const QString &runId, Result<library::Rendered> result);
+    void progressed(const QString &runId, double fraction);
+    void showRenders();
+    QWidget *renderRow(const renders::Item &item);
+    void showFolder();
+    void say(const QString &text);
 
     Shared *m_shared;
     QWidget *m_tasksSection;
     QVBoxLayout *m_tasksList;
     QLabel *m_idle;
     std::vector<Row> m_rows;
+
+    std::vector<renders::Item> m_items;
+    /// Rendering through the queue (Stop pauses it).
+    bool m_running = false;
+    std::shared_ptr<std::atomic<bool>> m_cancel;
+    std::unique_ptr<Runner> m_runner;
+    QLabel *m_folder = nullptr;
+    QPushButton *m_add = nullptr;
+    QPushButton *m_clear = nullptr;
+    QPushButton *m_stop = nullptr;
+    QPushButton *m_start = nullptr;
+    QLabel *m_empty = nullptr;
+    QVBoxLayout *m_renderList = nullptr;
+    std::vector<QWidget *> m_renderRows;
+    QLabel *m_renderStatus = nullptr;
 };
 
 } // namespace ghostrun::app

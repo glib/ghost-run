@@ -165,7 +165,11 @@ private slots:
         QVERIFY(!window.jobsShown());
         window.shared()->renderRuns({QStringLiteral("run-1")});
         QVERIFY(window.jobsShown());
-        QCOMPARE(window.shared()->takeRunsToRender(), QStringList {QStringLiteral("run-1")});
+        // The drawer takes them into its render queue.
+        QVERIFY(window.shared()->takeRunsToRender().isEmpty());
+        const auto &queued = window.findChild<JobsDrawer *>()->renderItems();
+        QCOMPARE(queued.size(), 1U);
+        QCOMPARE(queued.front().runId, QStringLiteral("run-1"));
         window.actionCollection()->action(QStringLiteral("show_jobs"))->trigger();
         QVERIFY(!window.jobsShown());
     }
