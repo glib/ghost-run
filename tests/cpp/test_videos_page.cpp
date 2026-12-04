@@ -1,8 +1,11 @@
-// The Videos page (videosstate.h, videospage.h; ported from crates/app's
-// videos_page tests): what its rows say, the New video dialog's choices,
-// linking a timeline as a video, which local copies can go, and the page
-// making, editing, publishing and deleting videos in a made-up catalog.
+// The Videos page (videosstate.h, videospage.h, resolveprojects.h; ported
+// from crates/app's videos_page and resolve_projects tests): what its rows
+// say, the New video dialog's choices, linking a timeline as a video, which
+// local copies can go, what bringing footage back says, Resolve's projects
+// as rows, and the page making, editing, publishing and deleting videos and
+// listing projects in a made-up catalog.
 
+#include "app/resolveprojects.h"
 #include "app/shared.h"
 #include "app/videospage.h"
 #include "app/videosstate.h"
@@ -71,6 +74,25 @@ timer::TimerDatabase database()
     ignored.ignored = true;
     db.runs.push_back(ignored);
     return db;
+}
+
+/// Resolve's projects: "Race day" with a timeline that's a video and a
+/// working one, "Trip" with one timeline using a file not here.
+std::vector<library::resolvedb::Project> projects()
+{
+    using library::resolvedb::Timeline;
+    using library::resolvedb::TimelineItem;
+    const TimelineItem a {QStringLiteral("/f/run_a.MP4"), true, 0, 300};
+    const TimelineItem wide {QStringLiteral("/f/wide.MP4"), true, 30, 200};
+    return {
+        {QStringLiteral("Race day"), 1795550400,
+            {Timeline {QStringLiteral("Edit"), 1795550400, {a, wide}},
+                Timeline {QStringLiteral("Rough"), 1790971200, {a}},
+                Timeline {QStringLiteral("Empty"), {}, {}}}},
+        {QStringLiteral("Trip"), 1790971200,
+            {Timeline {
+                QStringLiteral("Trip"), {}, {TimelineItem {QStringLiteral("/gone/x.MP4"), true, 0, 10}}}}},
+    };
 }
 
 } // namespace
@@ -230,6 +252,65 @@ private slots:
                 "them back."));
     }
 
+    void bringingFootageBackSaysWhatItWillDo()
+    {
+        Found found;
+        found.project = QStringLiteral("Race day");
+        found.timeline = QStringLiteral("Edit");
+        found.plan.missing = {{QStringLiteral("x.MP4"), QStringLiteral("not in the Library")}};
+        QCOMPARE(planHeading(found), QStringLiteral("Nothing to bring back"));
+        QCOMPARE(planText(found),
+            QStringLiteral(
+                "Timeline Edit in Race day uses 1 file Resolve can't open now.\n\nNot found (1), so left "
+                "as they are:\nx.MP4: not in the Library"));
+        library::relink::Step here;
+        here.old = QStringLiteral("/old/a.MP4");
+        found.plan.steps = {here};
+        found.plan.missing.clear();
+        found.whole = true;
+        QCOMPARE(planHeading(found), QStringLiteral("Bring back 1 clip?"));
+        QCOMPARE(planText(found),
+            QStringLiteral("Project Race day uses 1 file Resolve can't open now.\n\n1 is on this machine "
+                           "already.\n\nResolve is then pointed at them and the project saved."));
+        found.open = true;
+        QCOMPARE(planHeading(found), QStringLiteral("Copy 1 clip here and open Edit?"));
+    }
+
+    void resolveTimelinesAreRowsWithTheirFootage()
+    {
+        auto library = library::Library::open(m_home.filePath(QStringLiteral("rows.db")));
+        QVERIFY(library);
+        QVERIFY(library->upsert(clip(QStringLiteral("/f/run_a.MP4"), QStringLiteral("2026-10-01 10:00:00"))));
+        QVERIFY(library->upsert(clip(QStringLiteral("/f/wide.MP4"), QStringLiteral("2026-10-01 11:00:00"))));
+        auto id
+            = library::videos::newVideo(*library, QStringLiteral("Race day edit"), QStringLiteral("clips"));
+        QVERIFY(id);
+        auto video = library::videos::video(*library, *id);
+        (*video)->project = QStringLiteral("Race day");
+        (*video)->timeline = QStringLiteral("Edit");
+        QVERIFY(library::videos::saveVideo(*library, **video));
+        const QSet<QString> here {QStringLiteral("/f/run_a.MP4"), QStringLiteral("/f/wide.MP4")};
+        const auto exists = [&](const QString &path) { return here.contains(path); };
+        auto loaded = resolveprojects::rowsOf(*library, projects(), library::Roots {}, exists);
+        QVERIFY2(loaded, loaded ? "" : qPrintable(loaded.error().message));
+        // Newest first; timelines without files left out.
+        QCOMPARE(loaded->rows.size(), 3U);
+        QCOMPARE(loaded->rows.at(0).timeline, QStringLiteral("Edit"));
+        QCOMPARE(loaded->rows.at(0).video, std::optional(*id));
+        QCOMPARE(loaded->rows.at(0).footage.text(), QStringLiteral("footage here"));
+        QCOMPARE(loaded->rows.at(1).timeline, QStringLiteral("Rough"));
+        QCOMPARE(loaded->rows.at(2).project, QStringLiteral("Trip"));
+        QCOMPARE(loaded->rows.at(2).modified, std::optional<std::int64_t>(1790971200));
+        QCOMPARE(loaded->rows.at(2).away,
+            QStringList({QStringLiteral("x.MP4: not in the Library (/gone/x.MP4)")}));
+        // The linked video's usage now follows its timeline, once.
+        QCOMPARE(loaded->updated, 1U);
+        QCOMPARE(library::videos::usage(*library)->at(*id).size(), 2U);
+        QCOMPARE(resolveprojects::rowsOf(*library, projects(), library::Roots {}, exists)->updated, 0U);
+        QCOMPARE(resolveprojects::when(1795550400), QStringLiteral("2026-11-24"));
+        QCOMPARE(resolveprojects::when(std::nullopt), QString());
+    }
+
     void thePageMakesEditsAndPublishesVideos()
     {
         const QString path = m_home.filePath(QStringLiteral("runs.json"));
@@ -328,6 +409,44 @@ private slots:
         QCoreApplication::processEvents();
         QCOMPARE(page.listed().size(), 1);
         QCOMPARE(page.selected(), std::optional(*trail));
+
+        // Resolve's projects, as if read from its database: the newest
+        // project is shown, its timelines under it.
+        QTRY_VERIFY(!page.reading());
+        auto catalog = library::Library::openDefault();
+        QVERIFY(catalog);
+        const auto exists = [](const QString &) { return true; };
+        page.showProjects(true);
+        page.resolveRead(
+            std::optional(*resolveprojects::rowsOf(*catalog, projects(), library::Roots {}, exists)));
+        QCOMPARE(page.picked(), std::optional(std::pair {QStringLiteral("Race day"), QString()}));
+        QCOMPARE(page.listed(),
+            QStringList({QStringLiteral("Race day\n2026-11-24 · 2 timelines"),
+                QStringLiteral("Trip\n2026-10-02 · footage here")}));
+        if (const QString shots = qEnvironmentVariable("GHOST_RUN_SCREENSHOTS"); !shots.isEmpty()) {
+            QCoreApplication::processEvents();
+            QVERIFY(page.grab().save(shots + QStringLiteral("/videos-project.png")));
+        }
+        page.pick(QStringLiteral("Race day"), QStringLiteral("Rough"));
+        QCOMPARE(
+            page.picked(), std::optional(std::pair {QStringLiteral("Race day"), QStringLiteral("Rough")}));
+        // Its project opens to its timelines.
+        QCOMPARE(page.listed(),
+            QStringList({QStringLiteral("Race day\n2026-11-24 · 2 timelines"),
+                QStringLiteral("  Edit\n2026-11-24 · footage here"),
+                QStringLiteral("  Rough\n2026-10-02 · footage here"),
+                QStringLiteral("Trip\n2026-10-02 · footage here")}));
+        page.makeVideoOf(QStringLiteral("Race day"), QStringLiteral("Rough"));
+        QCOMPARE(page.picked(), std::nullopt);
+        QVERIFY2(
+            page.status().startsWith(QStringLiteral("Linked Rough in Race day: 1 clip from the Library")),
+            qPrintable(page.status()));
+        QCoreApplication::processEvents();
+        QTRY_VERIFY(!page.reading());
+        QCOMPARE(
+            page.items(), QStringList({QStringLiteral("run_a.MP4: 2026-10-01 10:00 · 0:10 · Lower Woods")}));
+        page.showProjects(false);
+        QCOMPARE(page.listed().front(), QStringLiteral("Rough\nIn Resolve · 1 clip"));
     }
 };
 

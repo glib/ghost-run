@@ -349,4 +349,212 @@ QString freeText(std::size_t clips, std::uint64_t bytes, const QString &note)
     return note.isEmpty() ? text : note + QStringLiteral("\n\n") + text;
 }
 
+Result<std::pair<std::int64_t, QString>> linkTimeline(const resolve::Bridge &bridge)
+{
+    GR_LET(read, readTimeline(bridge, std::nullopt, std::nullopt));
+    GR_LET(library, Library::openDefault());
+    return linkFound(library, read.project, read.timeline, read.found);
+}
+
+Result<Found> findFootage(const resolve::Bridge &bridge, const library::Roots &roots, bool whole)
+{
+    GR_LET(reply,
+        bridge.request(QJsonObject {
+            {QStringLiteral("command"), QStringLiteral("list_media")},
+            {QStringLiteral("whole_project"), whole},
+        }));
+    const QJsonValue listed = reply.value(QStringLiteral("files"));
+    if (!listed.isArray()) {
+        return fail(tr("Resolve's reply had no files"));
+    }
+    std::vector<library::relink::PoolFile> files;
+    for (const auto &v : listed.toArray()) {
+        const QJsonObject f = v.toObject();
+        const QJsonValue path = f.value(QStringLiteral("path"));
+        if (!path.isString()) {
+            continue;
+        }
+        const QJsonValue frames = f.value(QStringLiteral("frames"));
+        const QJsonValue timecode = f.value(QStringLiteral("timecode"));
+        files.push_back(
+            {path.toString(), frames.isDouble() ? std::optional(frames.toInteger()) : std::nullopt,
+                timecode.isString() ? std::optional(timecode.toString()) : std::nullopt,
+                f.value(QStringLiteral("online")).toBool()});
+    }
+    GR_LET(library, Library::openDefault());
+    GR_LET(clips, library.clips());
+    const QJsonValue timeline = reply.value(QStringLiteral("timeline"));
+    return Found {reply.value(QStringLiteral("project")).toString(),
+        timeline.isString() ? std::optional(timeline.toString()) : std::nullopt, whole,
+        library::relink::plan(clips, roots.withOthers(library), files),
+        roots.local ? library::relink::freeBytes(*roots.local) : std::nullopt, false};
+}
+
+QString planText(const Found &found)
+{
+    using library::hydrate::sizeText;
+    const auto &plan = found.plan;
+    const QString of = found.timeline && !found.whole
+        ? tr("Timeline %1 in %2").arg(*found.timeline, found.project)
+        : tr("Project %1").arg(found.project);
+    const std::size_t copies = plan.toCopy().size();
+    const std::size_t here = plan.steps.size() - copies;
+    const std::size_t all = plan.steps.size() + plan.missing.size();
+    QStringList lines {tr("%1 uses %2 %3 Resolve can't open now.")
+            .arg(of)
+            .arg(all)
+            .arg(plural(all, tr("file"), tr("files")))};
+    if (copies > 0) {
+        lines << tr("%1 %2 on the NAS: copied here with proxies, about %3%4.")
+                     .arg(copies)
+                     .arg(copies == 1 ? tr("is") : tr("are"), sizeText(plan.bytes()),
+                         found.free ? tr(" (%1 free)").arg(sizeText(*found.free)) : QString());
+    }
+    if (here > 0) {
+        lines << tr("%1 %2 on this machine already.").arg(here).arg(here == 1 ? tr("is") : tr("are"));
+    }
+    if (!plan.steps.empty()) {
+        lines << tr("Resolve is then pointed at them and the project saved.");
+    }
+    if (!plan.missing.empty()) {
+        QStringList shown;
+        for (std::size_t i = 0; i < plan.missing.size() && i < 6; ++i) {
+            shown << QStringLiteral("%1: %2").arg(plan.missing.at(i).first, plan.missing.at(i).second);
+        }
+        if (plan.missing.size() > 6) {
+            shown << tr("and %1 more").arg(plan.missing.size() - 6);
+        }
+        lines << tr("Not found (%1), so left as they are:\n%2")
+                     .arg(plan.missing.size())
+                     .arg(shown.join(QLatin1Char('\n')));
+    }
+    return lines.join(QStringLiteral("\n\n"));
+}
+
+QString planHeading(const Found &found)
+{
+    const std::size_t n = found.plan.steps.size();
+    if (n == 0) {
+        return tr("Nothing to bring back");
+    }
+    if (found.open) {
+        return tr("Copy %1 %2 here and open %3?")
+            .arg(n)
+            .arg(plural(n, tr("clip"), tr("clips")), found.timeline.value_or(found.project));
+    }
+    return tr("Bring back %1 %2?").arg(n).arg(plural(n, tr("clip"), tr("clips")));
+}
+
+Result<void> openInResolve(const resolve::Bridge &bridge, const QString &project,
+    const std::optional<QString> &timeline, const Progress &progress)
+{
+    progress(tr("Opening %1 in Resolve…").arg(project));
+    GR_LET(reply,
+        bridge.requestStarting(
+            QJsonObject {{QStringLiteral("command"), QStringLiteral("open")},
+                {QStringLiteral("project"), project}, {QStringLiteral("timeline"), nullable(timeline)}},
+            progress));
+    const QJsonArray notes = reply.value(QStringLiteral("notes")).toArray();
+    if (!notes.isEmpty()) {
+        progress(notes.first().toString());
+    }
+    return {};
+}
+
+Result<std::pair<std::optional<std::int64_t>, QString>> bringBack(const resolve::Bridge &bridge,
+    const library::Roots &roots, const Found &found, bool proxies, const ingest::Cancel &cancel,
+    const Progress &progress)
+{
+    GR_LET(library, Library::openDefault());
+    std::vector<Clip> toCopy;
+    if (proxies) {
+        for (const library::relink::Step *step : found.plan.proxySteps(roots)) {
+            const auto proxy = step->proxy(roots);
+            if (!proxy || !QFileInfo(*proxy).isFile()) {
+                toCopy.push_back(step->clip);
+            }
+        }
+    } else {
+        toCopy = found.plan.toCopy();
+    }
+    QStringList text;
+    if (!toCopy.empty()) {
+        const auto status = [&](const QString &line, double f) {
+            progress(QStringLiteral("%1 · %2%").arg(line).arg(std::lround(f * 100.0)));
+        };
+        const auto copied = proxies ? library::hydrate::proxiesHere(library, toCopy, roots, cancel, status)
+                                    : library::hydrate::copyHere(library, toCopy, roots, cancel, status);
+        text << copied.text();
+        if (cancel.requested()) {
+            text << tr("Stopped: Resolve wasn't changed.");
+            return std::pair {std::optional<std::int64_t> {}, text.join(QLatin1Char(' '))};
+        }
+    }
+    QJsonArray files;
+    for (const auto &step : found.plan.steps) {
+        const QString target = step.target(roots);
+        auto proxy = step.proxy(roots);
+        if (proxy && !QFileInfo(*proxy).isFile()) {
+            proxy.reset();
+        }
+        if (QFileInfo(target).isFile()) {
+            files.append(QJsonObject {{QStringLiteral("path"), step.old}, {QStringLiteral("new"), target},
+                {QStringLiteral("proxy"), nullable(proxy)}});
+        } else if (proxies && step.atFixedPath(roots) && proxy) {
+            // The original stays offline here: only its proxy is linked.
+            files.append(QJsonObject {{QStringLiteral("path"), step.old},
+                {QStringLiteral("new"), QJsonValue(QJsonValue::Null)}, {QStringLiteral("proxy"), *proxy}});
+        }
+    }
+    if (found.open) {
+        GR_TRY(openInResolve(bridge, found.project, found.timeline, progress));
+        if (files.isEmpty()) {
+            text << tr("Opened in Resolve: %1.").arg(found.project);
+            return std::pair {std::optional<std::int64_t> {}, text.join(QLatin1Char(' '))};
+        }
+    }
+    progress(tr("Pointing Resolve at the files…"));
+    GR_LET(reply,
+        bridge.request(QJsonObject {{QStringLiteral("command"), QStringLiteral("relink")},
+            {QStringLiteral("project"), found.project}, {QStringLiteral("files"), files}}));
+    const auto relinked = reply.value(QStringLiteral("relinked")).toInteger();
+    const auto linked = reply.value(QStringLiteral("proxies")).toInteger();
+    QString line;
+    if (relinked == 0 && linked > 0) {
+        line = tr("Resolve plays the proxies of %1 of them in %2: render where the originals are.")
+                   .arg(linked)
+                   .arg(found.project);
+    } else if (linked == 0) {
+        line = tr("Resolve now uses %1 of them in %2.").arg(relinked).arg(found.project);
+    } else {
+        line = tr("Resolve now uses %1 of them in %2, and plays the proxies of %3 more.")
+                   .arg(relinked)
+                   .arg(found.project)
+                   .arg(linked);
+    }
+    QStringList notes;
+    for (const auto &n : reply.value(QStringLiteral("notes")).toArray()) {
+        if (n.isString()) {
+            notes << n.toString();
+        }
+    }
+    if (!notes.isEmpty()) {
+        line += tr(" %1 not: %2.").arg(notes.size()).arg(notes.first());
+    }
+    text << line;
+    if (!found.plan.missing.empty()) {
+        text << tr("%1 not found in the Library.").arg(found.plan.missing.size());
+    }
+    if (!found.timeline || found.open) {
+        return std::pair {std::optional<std::int64_t> {}, text.join(QLatin1Char(' '))};
+    }
+    const auto linkedVideo = linkTimeline(bridge);
+    if (!linkedVideo) {
+        text << tr("The timeline wasn't linked as a video: %1").arg(linkedVideo.error().message);
+        return std::pair {std::optional<std::int64_t> {}, text.join(QLatin1Char(' '))};
+    }
+    text << linkedVideo->second;
+    return std::pair {std::optional(linkedVideo->first), text.join(QLatin1Char(' '))};
+}
+
 } // namespace ghostrun::app::videospage

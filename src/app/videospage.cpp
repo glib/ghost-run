@@ -10,8 +10,12 @@
 #include "library/hydrate.h"
 #include "library/kinds.h"
 #include "library/organise.h"
+#include "library/power.h"
+#include "library/relink.h"
+#include "library/shared.h"
 #include "library/strava.h"
 
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDate>
@@ -21,14 +25,16 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
-#include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QShortcut>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QToolButton>
+#include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <utility>
@@ -43,6 +49,7 @@ using library::videos::Item;
 using library::videos::Status;
 using library::videos::Video;
 using namespace videospage;
+using librarypage::plural;
 
 namespace {
 
@@ -88,17 +95,26 @@ struct VideosPage::Reply {
         /// After publishing: the clips whose local copies can go, and what
         /// the read-back said first.
         Freeable,
+        /// A step of a longer job; more replies follow.
+        Progress,
+        /// What bringing back a project's footage would do, to confirm.
+        Plan,
     };
     Kind kind = Kind::Done;
     QString text;
     std::int64_t id = 0;
     std::vector<Clip> clips;
+    std::shared_ptr<Found> found;
 };
 
 VideosPage::VideosPage(Shared *shared, QWidget *parent)
     : QWidget(parent)
     , m_shared(shared)
 {
+    // Resolve's projects first when they can be read: every timeline is
+    // there, videos among them.
+    const auto config = library::shared::Config::load();
+    m_projectsView = config && config->has_value();
     build();
     // After the widget that saved is done with (it's rebuilt).
     connect(
@@ -115,6 +131,9 @@ VideosPage::VideosPage(Shared *shared, QWidget *parent)
             case ShowVideo:
                 if (const auto id = m_shared->takeVideoToShow()) {
                     m_selected = id;
+                    m_picked.reset();
+                    // A video may have no timeline yet: show it among the videos.
+                    showProjects(false);
                     reload();
                 }
                 break;
@@ -128,8 +147,9 @@ VideosPage::VideosPage(Shared *shared, QWidget *parent)
 
 VideosPage::~VideosPage()
 {
-    // Waits for a job running: it posts back to this page.
+    // Waits for the jobs running: they post back to this page.
     m_runner.reset();
+    m_reader.reset();
 }
 
 void VideosPage::build()
@@ -153,6 +173,10 @@ void VideosPage::build()
     menu->setToolTipsVisible(true);
     menu->addAction(tr("Link open timeline"), this, [this] { linkOpenTimeline(); })
         ->setToolTip(tr("Make a video of the timeline open in Resolve, with the clips it uses"));
+    menu->addAction(tr("Bring back footage…"), this, [this] { bringBackDialog(); })
+        ->setToolTip(
+            tr("For a project whose files have moved to the NAS: copy the clips it uses here and point "
+               "Resolve at them"));
     m_resolveMenu->setMenu(menu);
     top->addWidget(m_resolveMenu);
     layout->addLayout(top);
@@ -162,35 +186,77 @@ void VideosPage::build()
     auto *side = new QWidget(split);
     auto *sideLayout = new QVBoxLayout(side);
     sideLayout->setContentsMargins(0, 0, 0, 0);
+    auto *switcher = new QHBoxLayout;
+    switcher->setSpacing(0);
+    m_showVideos = new QToolButton(side);
+    m_showVideos->setText(tr("Videos"));
+    m_showVideos->setToolTip(tr("Your videos"));
+    m_showProjects = new QToolButton(side);
+    m_showProjects->setText(tr("Projects"));
+    m_showProjects->setToolTip(tr("Resolve's projects and their timelines, read from Resolve's database"));
+    m_switch = new QButtonGroup(this);
+    for (QToolButton *b : {m_showVideos, m_showProjects}) {
+        b->setCheckable(true);
+        b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        m_switch->addButton(b);
+        switcher->addWidget(b);
+    }
+    (m_projectsView ? m_showProjects : m_showVideos)->setChecked(true);
+    connect(m_showProjects, &QToolButton::toggled, this, [this](bool on) { showProjects(on); });
+    sideLayout->addLayout(switcher);
     auto *search = new QLineEdit(side);
-    search->setPlaceholderText(tr("Find a video"));
-    search->setAccessibleName(tr("Find a video"));
+    search->setPlaceholderText(tr("Find a video, project or timeline"));
+    search->setAccessibleName(tr("Find a video, project or timeline"));
     search->setClearButtonEnabled(true);
     sideLayout->addWidget(search);
     auto *find = new QShortcut(QKeySequence::Find, this);
     find->setContext(Qt::WidgetWithChildrenShortcut);
     connect(find, &QShortcut::activated, search, [search] { search->setFocus(); });
     connect(search, &QLineEdit::textChanged, this, &VideosPage::setSearch);
-    m_list = new QListWidget(side);
+    m_list = new QTreeWidget(side);
     m_list->setObjectName(QStringLiteral("videos"));
     m_list->setAccessibleName(tr("Videos"));
-    m_list->setMinimumWidth(240);
+    m_list->setMinimumWidth(260);
+    m_list->setHeaderHidden(true);
+    m_list->setColumnCount(1);
     m_list->setTextElideMode(Qt::ElideRight);
-    m_list->setSpacing(2);
+    m_list->setUniformRowHeights(false);
     sideLayout->addWidget(m_list, 1);
-    connect(m_list, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *item) {
+    connect(m_list, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item) {
         if (m_filling || item == nullptr) {
             return;
         }
-        m_selected = item->data(Qt::UserRole).toLongLong();
+        const QStringList key = item->data(0, Qt::UserRole).toString().split(QLatin1Char('\t'));
+        if (key.first() == QLatin1String("v")) {
+            m_selected = key.value(1).toLongLong();
+            m_picked.reset();
+        } else {
+            m_picked = std::pair {key.value(1), key.value(2)};
+        }
         showDetail();
     });
+    connect(m_list, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem *item) {
+        if (!m_filling) {
+            m_expanded.insert(item->data(0, Qt::UserRole).toString().section(QLatin1Char('\t'), 1));
+        }
+    });
+    connect(m_list, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem *item) {
+        if (!m_filling) {
+            m_expanded.remove(item->data(0, Qt::UserRole).toString().section(QLatin1Char('\t'), 1));
+        }
+    });
+    m_note = label(QString(), side);
+    dim(m_note);
+    m_note->hide();
+    sideLayout->addWidget(m_note);
 
     m_stack = new QStackedWidget(split);
-    auto *empty
-        = label(tr("No videos yet. Tick clips in the Library and choose Organise → Add to video…, start one "
-                   "here with New video…, or link the timeline open in Resolve."),
-            m_stack);
+    auto *empty = label(
+        tr("No videos yet. Tick clips in the Library and choose Organise → Add to video…, or start one "
+           "here with New video…. Resolve's projects are under Projects once the shared catalog is "
+           "connected: pick a timeline and choose Make it a video. For a project whose footage has moved "
+           "to the NAS, open it in Resolve and choose Resolve → Bring back footage…."),
+        m_stack);
     empty->setAlignment(Qt::AlignCenter);
     dim(empty);
     m_stack->addWidget(empty);
@@ -254,15 +320,29 @@ void VideosPage::reload()
     }
     fillList();
     showDetail();
+    readResolve();
 }
 
 QStringList VideosPage::listed() const
 {
     QStringList out;
-    for (int i = 0; i < m_list->count(); ++i) {
-        out << m_list->item(i)->text();
+    for (QTreeWidgetItemIterator it(m_list); *it != nullptr; ++it) {
+        const QTreeWidgetItem *item = *it;
+        if (item->parent() == nullptr || item->parent()->isExpanded()) {
+            out << (item->parent() != nullptr ? QStringLiteral("  ") : QString()) + item->text(0);
+        }
     }
     return out;
+}
+
+void VideosPage::showProjects(bool on)
+{
+    if (m_projectsView == on) {
+        return;
+    }
+    m_projectsView = on;
+    (on ? m_showProjects : m_showVideos)->setChecked(true);
+    fillList();
 }
 
 void VideosPage::select(std::int64_t id)
@@ -282,18 +362,170 @@ void VideosPage::fillList()
 {
     m_filling = true;
     m_list->clear();
+    if (m_projectsView) {
+        fillProjects();
+    } else {
+        fillVideos();
+    }
+    m_note->setText(m_resolveNote);
+    m_note->setVisible(m_projectsView && !m_resolveNote.isEmpty());
+    m_filling = false;
+}
+
+namespace {
+
+/// A sidebar row: a title, a dim line under it, and what picking it shows.
+QTreeWidgetItem *row(const QString &title, const QString &line, const QString &key, const QString &tooltip)
+{
+    auto *item = new QTreeWidgetItem({line.isEmpty() ? title : title + QLatin1Char('\n') + line});
+    item->setData(0, Qt::UserRole, key);
+    item->setToolTip(0, tooltip);
+    return item;
+}
+
+QString videoKey(std::int64_t id)
+{
+    return QStringLiteral("v\t%1").arg(id);
+}
+
+} // namespace
+
+void VideosPage::fillVideos()
+{
+    m_list->setRootIsDecorated(false);
     for (const Video &v : m_videos) {
         if (!matches(m_search, {v.title, v.project.value_or(QString()), v.timeline.value_or(QString())})) {
             continue;
         }
-        auto *item = new QListWidgetItem(v.title + QLatin1Char('\n') + listLine(v, m_kinds), m_list);
-        item->setData(Qt::UserRole, QVariant::fromValue(v.id));
-        item->setToolTip(v.title);
-        if (m_selected == v.id) {
+        QString line = listLine(v, m_kinds);
+        if (const auto *r = rowOf(v.id); r != nullptr && v.status != Status::Published) {
+            line += QStringLiteral(" · ") + r->footage.text();
+        }
+        auto *item = row(v.title, line, videoKey(v.id), v.title);
+        m_list->addTopLevelItem(item);
+        if (m_selected == v.id && !m_picked) {
             m_list->setCurrentItem(item);
         }
     }
-    m_filling = false;
+}
+
+std::vector<const resolveprojects::Row *> VideosPage::projectRows(const QString &project) const
+{
+    std::vector<const resolveprojects::Row *> out;
+    if (m_resolve) {
+        for (const auto &r : m_resolve->rows) {
+            if (r.project == project) {
+                out.push_back(&r);
+            }
+        }
+    }
+    return out;
+}
+
+const resolveprojects::Row *VideosPage::rowOf(std::int64_t video) const
+{
+    if (!m_resolve) {
+        return nullptr;
+    }
+    const auto it = std::ranges::find_if(m_resolve->rows, [&](const auto &r) { return r.video == video; });
+    return it == m_resolve->rows.end() ? nullptr : &*it;
+}
+
+std::pair<QString, QString> VideosPage::timelineText(const resolveprojects::Row &r) const
+{
+    const auto v = std::ranges::find_if(m_videos, [&](const Video &video) { return r.video == video.id; });
+    if (v != m_videos.end()) {
+        return {v->title, tr("Video · %1").arg(library::videos::label(v->status))};
+    }
+    QStringList parts {resolveprojects::when(r.modified), r.footage.text()};
+    parts.removeAll(QString());
+    return {r.timeline, parts.join(QStringLiteral(" · "))};
+}
+
+void VideosPage::fillProjects()
+{
+    m_list->setRootIsDecorated(true);
+    if (!m_resolve) {
+        return;
+    }
+    QStringList order;
+    for (const auto &r : m_resolve->rows) {
+        if (!order.contains(r.project)) {
+            order << r.project;
+        }
+    }
+    const auto keyOf = [](const resolveprojects::Row &r) {
+        return r.video ? videoKey(*r.video) : QStringLiteral("r\t%1\t%2").arg(r.project, r.timeline);
+    };
+    const auto isShown = [this](const resolveprojects::Row &r) {
+        if (m_picked) {
+            return m_picked->first == r.project && m_picked->second == r.timeline;
+        }
+        return r.video.has_value() && m_selected == r.video;
+    };
+    for (const QString &project : order) {
+        const auto rows = projectRows(project);
+        std::vector<std::pair<QString, QString>> texts;
+        texts.reserve(rows.size());
+        for (const auto *r : rows) {
+            texts.push_back(timelineText(*r));
+        }
+        const bool projectHit = matches(m_search, {project});
+        std::vector<std::size_t> hits;
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            if (matches(m_search, {rows.at(i)->timeline, texts.at(i).first})) {
+                hits.push_back(i);
+            }
+        }
+        if (!projectHit && hits.empty()) {
+            continue;
+        }
+        if (rows.size() == 1) {
+            const auto *r = rows.front();
+            const auto &[title, what] = texts.front();
+            const QString line = r->video ? QStringLiteral("%1: %2").arg(what, title)
+                : r->timeline == project  ? what
+                                          : QStringLiteral("%1 · %2").arg(r->timeline, what);
+            auto *item = row(project, line, keyOf(*r), tr("%1 in %2").arg(r->timeline, project));
+            m_list->addTopLevelItem(item);
+            if (isShown(*r)) {
+                m_list->setCurrentItem(item);
+            }
+            continue;
+        }
+        const auto videos = static_cast<std::size_t>(
+            std::ranges::count_if(rows, [](const auto *r) { return r->video.has_value(); }));
+        std::optional<std::int64_t> modified;
+        for (const auto *r : rows) {
+            modified = std::max(modified, r->modified);
+        }
+        QStringList line {resolveprojects::when(modified), tr("%1 timelines").arg(rows.size())};
+        if (videos > 0) {
+            line << QStringLiteral("%1 %2").arg(videos).arg(plural(videos, tr("video"), tr("videos")));
+        }
+        line.removeAll(QString());
+        auto *parent
+            = row(project, line.join(QStringLiteral(" · ")), QStringLiteral("p\t%1\t").arg(project), project);
+        m_list->addTopLevelItem(parent);
+        if (m_picked && m_picked->first == project && m_picked->second.isEmpty()) {
+            m_list->setCurrentItem(parent);
+        }
+        const bool searching = !m_search.isEmpty() && !projectHit;
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            if (searching && std::ranges::find(hits, i) == hits.end()) {
+                continue;
+            }
+            const auto *r = rows.at(i);
+            auto *child = row(
+                texts.at(i).first, texts.at(i).second, keyOf(*r), tr("%1 in %2").arg(r->timeline, project));
+            parent->addChild(child);
+            if (isShown(*r)) {
+                m_expanded.insert(project);
+                m_list->setCurrentItem(child);
+            }
+        }
+        parent->setExpanded(searching || m_expanded.contains(project));
+    }
 }
 
 Video *VideosPage::shownForEdit()
@@ -324,6 +556,26 @@ void VideosPage::showDetail()
     }
     m_resolveLine = nullptr;
     m_resolveMenu->setEnabled(!m_busy);
+    if (m_picked) {
+        const auto [project, timeline] = *m_picked;
+        if (timeline.isEmpty() && !projectRows(project).empty()) {
+            m_stack->setCurrentIndex(1);
+            showProject(project);
+            return;
+        }
+        const resolveprojects::Row *r = nullptr;
+        if (m_resolve) {
+            const auto it = std::ranges::find_if(m_resolve->rows,
+                [&](const auto &row) { return row.project == project && row.timeline == timeline; });
+            r = it == m_resolve->rows.end() ? nullptr : &*it;
+        }
+        if (r != nullptr) {
+            m_stack->setCurrentIndex(1);
+            showTimeline(*r);
+            return;
+        }
+        m_picked.reset();
+    }
     const Video *found = shown();
     if (found == nullptr) {
         m_stack->setCurrentIndex(0);
@@ -375,7 +627,14 @@ void VideosPage::showDetail()
     form->addRow(tr("Published on"), date);
     auto *resolveRow = new QHBoxLayout;
     const auto used = m_usage.contains(video.id) ? m_usage.at(video.id).size() : 0;
-    m_resolveLine = label(resolveText(video, used, m_readBack.contains(video.id)), detail);
+    QString inResolve = resolveText(video, used, m_readBack.contains(video.id));
+    if (const auto *r = rowOf(video.id)) {
+        inResolve = tr("Project %1, timeline %2 · %3 %4 on it · %5")
+                        .arg(r->project, r->timeline)
+                        .arg(used)
+                        .arg(plural(used, tr("clip"), tr("clips")), r->footage.text());
+    }
+    m_resolveLine = label(inResolve, detail);
     resolveRow->addWidget(m_resolveLine, 1);
     if (video.project) {
         auto *read = new QPushButton(tr("Read back"), detail);
@@ -425,12 +684,209 @@ void VideosPage::showDetail()
     }
     auto *buildIt
         = new QPushButton(video.project ? tr("Build again in Resolve") : tr("Build in Resolve"), m_bar);
-    buildIt->setDefault(true);
+    buildIt->setDefault(!video.project);
     buildIt->setEnabled(!video.items.empty());
     buildIt->setToolTip(tr("Make a Resolve project with these clips back to back (timers rendered, NAS clips "
                            "copied here first); see Jobs"));
     connect(buildIt, &QPushButton::clicked, this, [this, id = video.id] { m_shared->buildVideo(id); });
     bar->addWidget(buildIt);
+    if (video.project) {
+        const auto *r = rowOf(video.id);
+        auto *open = new QPushButton(r != nullptr && r->footage.onNas + r->footage.elsewhere > 0
+                ? tr("Copy footage and open in Resolve")
+                : tr("Open in Resolve"),
+            m_bar);
+        open->setDefault(true);
+        open->setEnabled(!m_busy);
+        open->setToolTip(
+            tr("Copy what its timeline uses from the NAS, then open it in Resolve, starting Resolve if "
+               "need be"));
+        connect(
+            open, &QPushButton::clicked, this, [this, project = *video.project, timeline = video.timeline] {
+                hydrateAndOpen(project, timeline);
+            });
+        bar->addWidget(open);
+    }
+}
+
+void VideosPage::showTimeline(const resolveprojects::Row &r)
+{
+    auto *detail = new QWidget;
+    auto *v = new QVBoxLayout(detail);
+    v->setSpacing(12);
+    v->addWidget(heading(r.timeline, detail));
+    auto *about
+        = label(tr("A timeline in the Resolve project %1, last saved %2. Make it a video to give it a status "
+                   "and a YouTube link, and so its clips count as used.")
+                    .arg(r.project, resolveprojects::when(r.modified)),
+            detail);
+    dim(about);
+    v->addWidget(about);
+    const auto &f = r.footage;
+    auto *form = new QFormLayout;
+    form->addRow(tr("Footage"),
+        label(
+            QStringLiteral("%1 %2 · %3").arg(f.files).arg(plural(f.files, tr("file"), tr("files")), f.text()),
+            detail));
+    v->addLayout(form);
+    for (const QString &away : r.away) {
+        auto *line = label(away, detail);
+        dim(line);
+        v->addWidget(line);
+    }
+    v->addStretch();
+    m_scroll->setWidget(detail);
+
+    auto *bar = static_cast<QHBoxLayout *>(m_bar->layout());
+    bar->addStretch();
+    auto *open = new QPushButton(
+        f.onNas + f.elsewhere > 0 ? tr("Copy footage and open in Resolve") : tr("Open in Resolve"), m_bar);
+    open->setEnabled(!m_busy);
+    open->setToolTip(
+        tr("Copy what it uses from the NAS (you'll see how much first), then open it in Resolve, "
+           "starting Resolve if need be"));
+    connect(open, &QPushButton::clicked, this,
+        [this, project = r.project, timeline = r.timeline] { hydrateAndOpen(project, timeline); });
+    bar->addWidget(open);
+    auto *make = new QPushButton(tr("Make it a video"), m_bar);
+    make->setDefault(true);
+    make->setEnabled(!m_busy);
+    make->setToolTip(tr("Add it to Videos, with the clips it uses from the Library"));
+    connect(make, &QPushButton::clicked, this,
+        [this, project = r.project, timeline = r.timeline] { makeVideoOf(project, timeline); });
+    bar->addWidget(make);
+}
+
+void VideosPage::showProject(const QString &project)
+{
+    const auto rows = projectRows(project);
+    std::optional<std::int64_t> modified;
+    for (const auto *r : rows) {
+        modified = std::max(modified, r->modified);
+    }
+    const auto videos = static_cast<std::size_t>(
+        std::ranges::count_if(rows, [](const auto *r) { return r->video.has_value(); }));
+    auto *detail = new QWidget;
+    auto *v = new QVBoxLayout(detail);
+    v->setSpacing(12);
+    v->addWidget(heading(project, detail));
+    const QString which = videos == 0 ? tr("none a video yet")
+        : videos == 1                 ? tr("1 a video")
+                                      : tr("%1 videos").arg(videos);
+    auto *about
+        = label(tr("A Resolve project, last saved %1: %2 timelines with footage, %3. Make a video of each "
+                   "timeline you export; the others stay here as working timelines.")
+                    .arg(resolveprojects::when(modified))
+                    .arg(rows.size())
+                    .arg(which),
+            detail);
+    dim(about);
+    v->addWidget(about);
+    for (const auto *r : rows) {
+        auto *line = new QFrame(detail);
+        line->setFrameShape(QFrame::StyledPanel);
+        auto *h = new QHBoxLayout(line);
+        auto *words = new QVBoxLayout;
+        words->addWidget(new QLabel(r->timeline, line));
+        const auto &f = r->footage;
+        QStringList parts {resolveprojects::when(r->modified),
+            QStringLiteral("%1 %2").arg(f.files).arg(plural(f.files, tr("file"), tr("files"))), f.text()};
+        parts.removeAll(QString());
+        QString sub = parts.join(QStringLiteral(" · "));
+        const auto video = std::ranges::find_if(m_videos, [&](const Video &x) { return r->video == x.id; });
+        if (video != m_videos.end()) {
+            sub = tr("Video: %1 (%2) · %3").arg(video->title, library::videos::label(video->status), sub);
+        }
+        auto *subLabel = label(sub, line);
+        dim(subLabel);
+        words->addWidget(subLabel);
+        h->addLayout(words, 1);
+        if (!r->video) {
+            auto *make = new QPushButton(tr("Make it a video"), line);
+            make->setEnabled(!m_busy);
+            connect(make, &QPushButton::clicked, this,
+                [this, p = r->project, t = r->timeline] { makeVideoOf(p, t); });
+            h->addWidget(make);
+        }
+        auto *go = iconButton("go-next", tr("Show %1").arg(r->timeline), line);
+        connect(go, &QToolButton::clicked, this, [this, p = r->project, t = r->timeline] {
+            // Once the click is done with the button.
+            QMetaObject::invokeMethod(this, [this, p, t] { pick(p, t); }, Qt::QueuedConnection);
+        });
+        h->addWidget(go);
+        v->addWidget(line);
+    }
+    v->addStretch();
+    m_scroll->setWidget(detail);
+
+    if (rows.empty()) {
+        return;
+    }
+    const auto *newest = rows.front();
+    auto *bar = static_cast<QHBoxLayout *>(m_bar->layout());
+    bar->addStretch();
+    auto *open = new QPushButton(newest->footage.onNas + newest->footage.elsewhere > 0
+            ? tr("Copy footage and open in Resolve")
+            : tr("Open in Resolve"),
+        m_bar);
+    open->setDefault(true);
+    open->setEnabled(!m_busy);
+    open->setToolTip(
+        tr("Open it at its newest timeline, %1, copying what that uses from the NAS first (you'll see "
+           "how much), starting Resolve if need be")
+            .arg(newest->timeline));
+    connect(
+        open, &QPushButton::clicked, this, [this, project = newest->project, timeline = newest->timeline] {
+            hydrateAndOpen(project, timeline);
+        });
+    bar->addWidget(open);
+}
+
+void VideosPage::pick(const QString &project, const QString &timeline)
+{
+    m_picked = std::pair {project, timeline};
+    if (m_resolve) {
+        const auto it = std::ranges::find_if(
+            m_resolve->rows, [&](const auto &r) { return r.project == project && r.timeline == timeline; });
+        if (it != m_resolve->rows.end()) {
+            m_expanded.insert(project);
+            if (it->video) {
+                m_selected = it->video;
+                m_picked.reset();
+            }
+        }
+    }
+    fillList();
+    showDetail();
+}
+
+void VideosPage::makeVideoOf(const QString &project, const QString &timeline)
+{
+    std::vector<library::videos::OnTimeline> found;
+    if (m_resolve) {
+        for (const auto &p : m_resolve->projects) {
+            if (p.name != project) {
+                continue;
+            }
+            for (const auto &t : p.timelines) {
+                if (t.name == timeline) {
+                    found = t.onTimeline();
+                }
+            }
+        }
+    }
+    auto linked = [&]() -> Result<std::pair<std::int64_t, QString>> {
+        GR_LET(library, Library::openDefault());
+        return linkFound(library, project, timeline, found);
+    }();
+    if (!linked) {
+        say(tr("Not made: %1").arg(linked.error().message));
+        return;
+    }
+    say(linked->second);
+    m_selected = linked->first;
+    m_picked.reset();
+    m_shared->videosChanged();
 }
 
 QWidget *VideosPage::itemRow(const Video &video, std::size_t index, QWidget *parent)
@@ -827,19 +1283,31 @@ void VideosPage::deleteShown()
 
 void VideosPage::withBridge(const QString &doing, std::function<Reply(const resolve::Bridge &)> work)
 {
+    withBridge(doing, doing, {},
+        [work = std::move(work)](const resolve::Bridge &bridge, const Progress &) { return work(bridge); });
+}
+
+void VideosPage::withBridge(const QString &doing, const QString &task, std::function<void()> stop,
+    std::function<Reply(const resolve::Bridge &, const Progress &)> work)
+{
     if (m_busy) {
         return;
     }
     m_busy = true;
     say(doing);
-    m_shared->taskStart(QString::fromLatin1(TaskKey), doing);
+    m_shared->taskStart(QString::fromLatin1(TaskKey), task, std::move(stop));
     showDetail();
     if (!m_runner) {
         m_runner = std::make_unique<Runner>();
     }
     const auto bridge = resolve::Bridge::make(m_shared->settings().resolveContainer);
     m_runner->run([this, bridge, work = std::move(work)](const std::stop_token &) {
-        Reply reply = work(bridge);
+        const Progress progress = [this](const QString &text) {
+            QMetaObject::invokeMethod(
+                this, [this, text] { handle(Reply {Reply::Kind::Progress, text, 0, {}, {}}); },
+                Qt::QueuedConnection);
+        };
+        Reply reply = work(bridge, progress);
         QMetaObject::invokeMethod(
             this, [this, reply = std::move(reply)] { handle(reply); }, Qt::QueuedConnection);
     });
@@ -847,9 +1315,22 @@ void VideosPage::withBridge(const QString &doing, std::function<Reply(const reso
 
 void VideosPage::handle(const Reply &reply)
 {
-    m_busy = false;
     const QString key = QString::fromLatin1(TaskKey);
+    if (reply.kind == Reply::Kind::Progress) {
+        m_shared->taskProgress(key, reply.text, std::nullopt);
+        say(reply.text);
+        return;
+    }
+    m_busy = false;
     switch (reply.kind) {
+    case Reply::Kind::Progress:
+        break;
+    case Reply::Kind::Plan:
+        m_shared->taskRemove(key);
+        say(QString());
+        showDetail();
+        confirmBringBack(reply.found);
+        return;
     case Reply::Kind::Done:
         m_shared->taskFinish(key, true, reply.text);
         say(reply.text);
@@ -858,6 +1339,7 @@ void VideosPage::handle(const Reply &reply)
         m_shared->taskFinish(key, true, reply.text);
         say(reply.text);
         m_selected = reply.id;
+        m_picked.reset();
         break;
     case Reply::Kind::Error:
         m_shared->taskFinish(key, false, reply.text);
@@ -879,8 +1361,8 @@ void VideosPage::readBack(std::int64_t id, bool thenFree)
     withBridge(tr("Reading the timeline in Resolve…"), [id, thenFree](const resolve::Bridge &bridge) {
         const auto read = recordTimeline(bridge, id);
         if (!thenFree) {
-            return read ? Reply {Reply::Kind::Done, *read, 0, {}}
-                        : Reply {Reply::Kind::Error, tr("Not read: %1").arg(read.error().message), 0, {}};
+            return read ? Reply {Reply::Kind::Done, *read, 0, {}, {}}
+                        : Reply {Reply::Kind::Error, tr("Not read: %1").arg(read.error().message), 0, {}, {}};
         }
         const QString note = read
             ? *read
@@ -889,9 +1371,9 @@ void VideosPage::readBack(std::int64_t id, bool thenFree)
         auto clips = library ? freeableClips(*library, id, librarypage::roots())
                              : Result<std::vector<Clip>>(std::unexpected(library.error()));
         if (!clips) {
-            return Reply {Reply::Kind::Error, note + QLatin1Char(' ') + clips.error().message, 0, {}};
+            return Reply {Reply::Kind::Error, note + QLatin1Char(' ') + clips.error().message, 0, {}, {}};
         }
-        return Reply {Reply::Kind::Freeable, note, 0, std::move(*clips)};
+        return Reply {Reply::Kind::Freeable, note, 0, std::move(*clips), {}};
     });
 }
 
@@ -935,8 +1417,9 @@ void VideosPage::offerToFree(std::vector<Clip> clips, const QString &note)
                 auto library = Library::openDefault();
                 Reply reply = library
                     ? Reply {Reply::Kind::Done,
-                          library::hydrate::removeLocalCopies(*library, free, roots).text() + kept, 0, {}}
-                    : Reply {Reply::Kind::Error, tr("Not removed: %1").arg(library.error().message), 0, {}};
+                          library::hydrate::removeLocalCopies(*library, free, roots).text() + kept, 0, {}, {}}
+                    : Reply {
+                          Reply::Kind::Error, tr("Not removed: %1").arg(library.error().message), 0, {}, {}};
                 QMetaObject::invokeMethod(
                     this, [this, reply = std::move(reply)] { handle(reply); }, Qt::QueuedConnection);
             });
@@ -946,14 +1429,247 @@ void VideosPage::offerToFree(std::vector<Clip> clips, const QString &note)
 void VideosPage::linkOpenTimeline()
 {
     withBridge(tr("Reading the open timeline in Resolve…"), [](const resolve::Bridge &bridge) {
-        auto linked = [&]() -> Result<std::pair<std::int64_t, QString>> {
-            GR_LET(read, readTimeline(bridge, std::nullopt, std::nullopt));
-            GR_LET(library, Library::openDefault());
-            return linkFound(library, read.project, read.timeline, read.found);
-        }();
-        return linked ? Reply {Reply::Kind::Linked, linked->second, linked->first, {}}
-                      : Reply {Reply::Kind::Error, tr("Not linked: %1").arg(linked.error().message), 0, {}};
+        const auto linked = linkTimeline(bridge);
+        return linked
+            ? Reply {Reply::Kind::Linked, linked->second, linked->first, {}, {}}
+            : Reply {Reply::Kind::Error, tr("Not linked: %1").arg(linked.error().message), 0, {}, {}};
     });
+}
+
+void VideosPage::readResolve()
+{
+    if (m_reading) {
+        m_readAgain = true;
+        return;
+    }
+    m_reading = true;
+    if (!m_reader) {
+        m_reader = std::make_unique<Runner>();
+    }
+    m_reader->run([this, database = m_shared->settings().resolveDatabase](const std::stop_token &) {
+        auto read = resolveprojects::rows(database, librarypage::roots());
+        QMetaObject::invokeMethod(
+            this, [this, read = std::move(read)]() mutable { resolveRead(std::move(read)); },
+            Qt::QueuedConnection);
+    });
+}
+
+void VideosPage::resolveRead(Result<std::optional<resolveprojects::Loaded>> read)
+{
+    m_reading = false;
+    const bool again = std::exchange(m_readAgain, false);
+    std::size_t updated = 0;
+    bool projects = false;
+    if (!read) {
+        m_resolveNote = tr("Resolve's projects couldn't be read: %1").arg(read.error().message);
+    } else if (!*read) {
+        m_resolveNote = resolveprojects::notSetUp();
+    } else {
+        updated = (*read)->updated;
+        m_resolveNote.clear();
+        // The first time, on the Projects side: show the newest project.
+        if (!m_resolve && (m_projectsView || !m_selected) && !m_picked && !(*read)->rows.empty()) {
+            m_picked = std::pair {(*read)->rows.front().project, QString()};
+            projects = true;
+        }
+        m_resolve = std::move(**read);
+    }
+    if (projects) {
+        showProjects(true);
+    } else if (m_projectsView && !m_resolve) {
+        showProjects(false);
+    }
+    if (updated > 0) {
+        m_shared->videosChanged();
+    } else if (again) {
+        readResolve();
+    } else {
+        fillList();
+        showDetail();
+    }
+}
+
+void VideosPage::hydrateAndOpen(const QString &project, const std::optional<QString> &timeline)
+{
+    // The files its timeline uses, as Resolve's database says.
+    std::optional<std::vector<library::relink::PoolFile>> files;
+    if (m_resolve) {
+        for (const auto &p : m_resolve->projects) {
+            if (p.name != project) {
+                continue;
+            }
+            for (const auto &t : p.timelines) {
+                if (t.name == timeline) {
+                    std::vector<library::relink::PoolFile> pool;
+                    for (const QString &path : t.files()) {
+                        pool.push_back({path, std::nullopt, std::nullopt, QFileInfo(path).isFile()});
+                    }
+                    files = std::move(pool);
+                }
+            }
+        }
+    }
+    const library::Roots roots = librarypage::roots();
+    withBridge(tr("Looking for its footage…"), tr("Opening %1 in Resolve").arg(project), {},
+        [project, timeline, files, roots](const resolve::Bridge &bridge, const Progress &progress) {
+            auto found = std::make_shared<Found>();
+            found->project = project;
+            found->timeline = timeline;
+            found->open = true;
+            found->free = roots.local ? library::relink::freeBytes(*roots.local) : std::nullopt;
+            if (files) {
+                auto library = Library::openDefault();
+                auto clips = library ? library->clips()
+                                     : Result<std::vector<Clip>>(std::unexpected(library.error()));
+                if (!clips) {
+                    return Reply {
+                        Reply::Kind::Error, tr("Not opened: %1").arg(clips.error().message), 0, {}, {}};
+                }
+                found->plan = library::relink::plan(*clips, roots.withOthers(*library), *files);
+            }
+            if (found->plan.proxiesReady(roots) && found->plan.missing.empty()) {
+                const ingest::Cancel cancel;
+                const auto brought = bringBack(bridge, roots, *found, true, cancel, progress);
+                return brought ? Reply {Reply::Kind::Done, brought->second, 0, {}, {}}
+                               : Reply {Reply::Kind::Error, tr("Not opened: %1").arg(brought.error().message),
+                                     0, {}, {}};
+            }
+            if (found->plan.steps.empty()) {
+                const auto opened = openInResolve(bridge, found->project, found->timeline, progress);
+                if (!opened) {
+                    return Reply {
+                        Reply::Kind::Error, tr("Not opened: %1").arg(opened.error().message), 0, {}, {}};
+                }
+                QString text = tr("Opened %1 in Resolve.").arg(found->project);
+                if (const auto n = found->plan.missing.size(); n > 0) {
+                    text += tr(" %1 of its files aren't in the Library or here (%2).")
+                                .arg(n)
+                                .arg(found->plan.missing.front().first);
+                }
+                return Reply {Reply::Kind::Done, text, 0, {}, {}};
+            }
+            return Reply {Reply::Kind::Plan, QString(), 0, {}, std::move(found)};
+        });
+}
+
+void VideosPage::bringBackDialog()
+{
+    auto *box = new QMessageBox(QMessageBox::Question, tr("Bring back footage?"),
+        tr("Ghost Run reads the project open in Resolve and finds the files it can't open in the Library. It "
+           "copies the ones on the NAS here, with proxies, and points Resolve at them. You'll see what it "
+           "found "
+           "before anything is copied or changed. Files Resolve can open are left alone."),
+        QMessageBox::Cancel, this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    auto *whole = box->addButton(tr("Whole project"), QMessageBox::AcceptRole);
+    auto *open = box->addButton(tr("Open timeline"), QMessageBox::AcceptRole);
+    box->setDefaultButton(open);
+    connect(box, &QMessageBox::buttonClicked, this, [this, whole, open](QAbstractButton *b) {
+        if (b != whole && b != open) {
+            return;
+        }
+        const bool all = b == whole;
+        const library::Roots roots = librarypage::roots();
+        withBridge(tr("Reading the project in Resolve…"), [all, roots](const resolve::Bridge &bridge) {
+            auto found = findFootage(bridge, roots, all);
+            if (!found) {
+                return Reply {Reply::Kind::Error, tr("Not read: %1").arg(found.error().message), 0, {}, {}};
+            }
+            return Reply {Reply::Kind::Plan, QString(), 0, {}, std::make_shared<Found>(std::move(*found))};
+        });
+    });
+    box->open();
+}
+
+void VideosPage::confirmBringBack(const std::shared_ptr<Found> &found)
+{
+    const auto &plan = found->plan;
+    if (plan.steps.empty() && plan.missing.empty()) {
+        say(tr("Resolve can open all %1 files in %2 already.").arg(plan.online).arg(found->project));
+        return;
+    }
+    const library::Roots roots = librarypage::roots();
+    const bool room = !found->free || *found->free >= plan.bytes();
+    // Decision 0009: files the project names at their fixed local paths can
+    // be edited on their proxies alone.
+    const std::size_t proxySteps = plan.proxySteps(roots).size();
+    const std::uint64_t proxyBytes = plan.proxyBytes(roots);
+    const bool proxyRoom = !found->free || *found->free >= proxyBytes;
+    QString body = planText(*found);
+    if (proxySteps > 0) {
+        body += tr(
+            "\n\nOr bring only their proxies, about %1, to edit on here: Resolve plays the proxies, and the "
+            "originals are needed only to render (on a machine that has them).")
+                    .arg(library::hydrate::sizeText(proxyBytes));
+        const std::size_t copies = plan.toCopy().size();
+        if (proxySteps < copies) {
+            body
+                += tr(" %1 of the files have moved since the project used them, so they're left out of that.")
+                       .arg(copies - proxySteps);
+        }
+    }
+    if (!room) {
+        body
+            += tr("\n\nThere isn't room for the copies here: remove some local copies first (Library → Local "
+                  "copies).");
+    }
+    auto *box
+        = new QMessageBox(QMessageBox::Question, planHeading(*found), body, QMessageBox::NoButton, this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    if (plan.steps.empty()) {
+        box->addButton(QMessageBox::Close);
+        box->open();
+        return;
+    }
+    box->addButton(QMessageBox::Cancel);
+    auto *go
+        = box->addButton(found->open ? tr("Copy and open") : tr("Copy and relink"), QMessageBox::AcceptRole);
+    go->setEnabled(room);
+    QPushButton *proxies = nullptr;
+    if (proxySteps > 0) {
+        proxies = box->addButton(tr("Proxies only"), QMessageBox::AcceptRole);
+        proxies->setEnabled(proxyRoom);
+    }
+    // A laptop edits on proxies; a machine without a battery copies.
+    box->setDefaultButton(proxies != nullptr && library::power::hasBattery() ? proxies : go);
+    connect(box, &QMessageBox::buttonClicked, this, [this, found, go, proxies](QAbstractButton *b) {
+        if (b != go && (proxies == nullptr || b != proxies)) {
+            return;
+        }
+        startBringBack(found, b == proxies);
+    });
+    box->open();
+}
+
+void VideosPage::startBringBack(const std::shared_ptr<Found> &found, bool proxies)
+{
+    const library::Roots roots = librarypage::roots();
+    const std::size_t copying = proxies ? found->plan.proxySteps(roots).size() : found->plan.toCopy().size();
+    const QString doing = copying == 0 ? tr("Opening it in Resolve…")
+        : proxies                      ? tr("Bringing proxies from the NAS…")
+                                       : tr("Copying from the NAS…");
+    const QString task = copying == 0 ? tr("Pointing %1 at its footage").arg(found->project)
+        : proxies                     ? tr("Bringing %1 %2 of %3 here")
+                                            .arg(copying)
+                                            .arg(plural(copying, tr("proxy"), tr("proxies")), found->project)
+                                      : tr("Copying %1 %2 of %3 here")
+                                            .arg(copying)
+                                            .arg(plural(copying, tr("clip"), tr("clips")), found->project);
+    // In the jobs drawer too, where Stop stops the copying.
+    const ingest::Cancel cancel;
+    withBridge(
+        doing, task, [cancel] { cancel.request(); },
+        [found, proxies, roots, cancel](const resolve::Bridge &bridge, const Progress &progress) {
+            const auto brought = bringBack(bridge, roots, *found, proxies, cancel, progress);
+            if (!brought) {
+                return Reply {
+                    Reply::Kind::Error, tr("Not brought back: %1").arg(brought.error().message), 0, {}, {}};
+            }
+            if (brought->first) {
+                return Reply {Reply::Kind::Linked, brought->second, *brought->first, {}, {}};
+            }
+            return Reply {Reply::Kind::Done, brought->second, 0, {}, {}};
+        });
 }
 
 void VideosPage::say(const QString &text)

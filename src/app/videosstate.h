@@ -10,8 +10,10 @@
 #include "app/librarystate.h"
 #include "app/resolvebridge.h"
 #include "base/error.h"
+#include "ingest/model.h"
 #include "library/footage.h"
 #include "library/organise.h"
+#include "library/relink.h"
 #include "library/store.h"
 #include "library/videos.h"
 #include "timer/database.h"
@@ -20,6 +22,7 @@
 #include <QHash>
 #include <QString>
 #include <QStringList>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -86,5 +89,41 @@ Result<std::vector<library::Clip>> freeableClips(
     library::Library &library, std::int64_t id, const library::Roots &roots);
 /// What asking to remove `clips`' local copies says (after `note`, if any).
 QString freeText(std::size_t clips, std::uint64_t bytes, const QString &note);
+/// Links the timeline open in Resolve as a video (`linkFound`).
+Result<std::pair<std::int64_t, QString>> linkTimeline(const resolve::Bridge &bridge);
+
+/// A Resolve project's files, matched to the Library: what bringing its
+/// footage back would do.
+struct Found {
+    QString project;
+    std::optional<QString> timeline;
+    /// The whole project, not just the timeline.
+    bool whole = false;
+    library::relink::Plan plan;
+    /// Free space where local copies go.
+    std::optional<std::uint64_t> free;
+    /// Open the project and timeline in Resolve (starting it if need be)
+    /// instead of working on the one open.
+    bool open = false;
+};
+/// The files the project open in Resolve uses (its open timeline's, or
+/// the whole project's), matched to the Library.
+Result<Found> findFootage(const resolve::Bridge &bridge, const library::Roots &roots, bool whole);
+/// What bringing the footage back will do, in a few sentences.
+QString planText(const Found &found);
+/// The bring-back dialog's heading.
+QString planHeading(const Found &found);
+/// Says each step of a long job.
+using Progress = std::function<void(const QString &)>;
+/// Opens `project` (at `timeline`) in Resolve, starting it if need be.
+Result<void> openInResolve(const resolve::Bridge &bridge, const QString &project,
+    const std::optional<QString> &timeline, const Progress &progress);
+/// Copies the plan's NAS clips here (or, with `proxies`, only the proxies of
+/// those the project names at their fixed local paths: decision 0009),
+/// points Resolve at each clip's file (or links its proxy) and links the
+/// open timeline as a video: the video, if one was linked, and a sentence.
+Result<std::pair<std::optional<std::int64_t>, QString>> bringBack(const resolve::Bridge &bridge,
+    const library::Roots &roots, const Found &found, bool proxies, const ingest::Cancel &cancel,
+    const Progress &progress);
 
 } // namespace ghostrun::app::videospage
