@@ -1,4 +1,4 @@
-"""Ghost Run's Resolve bridge (crates/app/src/resolve_bridge.py), against a
+"""Ghost Run's Resolve bridge (src/app/resolve_bridge.py), against a
 fake of the parts of Resolve's scripting API it uses."""
 
 import importlib.util
@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-BRIDGE = Path(__file__).resolve().parents[1] / "crates/app/src/resolve_bridge.py"
+BRIDGE = Path(__file__).resolve().parents[1] / "src/app/resolve_bridge.py"
 spec = importlib.util.spec_from_file_location("resolve_bridge", BRIDGE)
 bridge = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bridge)

@@ -3,4 +3,7 @@
   <qresource prefix="/kxmlgui5/ghost-run-next">
     <file alias="ghost-run-nextui.rc">ghost-run-nextui.rc</file>
   </qresource>
+  <qresource prefix="/ghostrun">
+    <file alias="resolve_bridge.py">resolve_bridge.py</file>
+  </qresource>
 </RCC>

@@ -198,6 +198,14 @@ private slots:
         QCOMPARE(drawer.activity(), QStringLiteral("1 failed"));
         drawer.clearRenders();
         QVERIFY(drawer.renderItems().empty());
+
+        // Sent to Resolve, it renders first; with no overlay, nothing goes.
+        QCOMPARE(drawer.resolveStatus(), QStringLiteral("Not checked yet."));
+        shared.sendToResolve(ResolveTarget::Timeline, {QStringLiteral("b")});
+        QCOMPARE(drawer.renderItems().front().status, Status::Failed);
+        QCOMPARE(drawer.resolveStatus(),
+            QStringLiteral(
+                "None of the runs has an overlay, so nothing was sent to Resolve: see the list for why."));
     }
 };
 

@@ -6,16 +6,22 @@
 // placing, the Videos page bringing footage back), each with its progress
 // and Stop, then the overlay render queue (renderqueue.h): runs sent from
 // the Library or Tracks, or every run whose overlay is missing or out of
-// date, rendered one at a time. Sends to Resolve join it with the Videos page
-// (step 14 of decision 0010).
+// date, rendered one at a time, then DaVinci Resolve: Check, Add to open
+// timeline and New project… for the rendered runs. Runs sent to Resolve
+// from a page reuse overlays already rendered for their current markers,
+// render the rest first, then go together (resolvesend.h); a video's Build
+// in Resolve renders its timers the same way, then builds it.
 
 #include "app/renderqueue.h"
+#include "app/resolvesend.h"
 #include "app/shared.h"
 
 #include <QString>
 #include <QWidget>
 #include <atomic>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 class QLabel;
@@ -26,6 +32,16 @@ class QVBoxLayout;
 namespace ghostrun::app {
 
 class Runner;
+
+/// What waits for renders before going to Resolve.
+struct PendingSend {
+    enum class Kind : std::uint8_t { Timeline, NewProject, Video };
+    Kind kind = Kind::Timeline;
+    /// NewProject: its name.
+    QString name;
+    /// Video: its id.
+    std::int64_t video = 0;
+};
 
 /// The sidebar's summary: the pages' running tasks (one by its title, more
 /// as "N running"), then the renders' own summary, joined by " · ".
@@ -57,6 +73,10 @@ public:
     void stopRenders();
     /// Takes finished renders off the list.
     void clearRenders();
+    /// What the Resolve section says.
+    [[nodiscard]] QString resolveStatus() const;
+    /// Asks Resolve what's open.
+    void checkResolve();
 
 signals:
     void activityChanged(const QString &text);
@@ -84,6 +104,22 @@ private:
     QWidget *renderRow(const renders::Item &item);
     void showFolder();
     void say(const QString &text);
+    QWidget *buildResolve(QWidget *parent);
+    /// Rendered runs on the list.
+    [[nodiscard]] std::vector<resolve::Finished> finished(const QStringList &only = {}) const;
+    /// Sends `ids` once their overlays are ready (rendering the rest first).
+    void begin(const PendingSend &send, const QStringList &ids);
+    /// Sends what's waiting for renders once none of its runs is left to render.
+    void settle();
+    void buildVideo(std::int64_t id);
+    /// Makes a project of `items` in the order ridden.
+    void makeProject(const QString &name, std::vector<resolve::Finished> items);
+    /// Asks for a new project's name; `create` gets it.
+    void askProjectName(std::size_t runs, const std::function<void(QString)> &create);
+    /// Runs `work` with the bridge off the UI thread; its answer goes in the Resolve section.
+    void withBridge(const QString &doing, std::function<Result<QString>(const resolve::Bridge &)> work,
+        const QString &failedPrefix = {}, bool videos = false);
+    void resolveSays(const QString &text, bool bad);
 
     Shared *m_shared;
     QWidget *m_tasksSection;
@@ -105,6 +141,13 @@ private:
     QVBoxLayout *m_renderList = nullptr;
     std::vector<QWidget *> m_renderRows;
     QLabel *m_renderStatus = nullptr;
+
+    std::optional<std::pair<PendingSend, QStringList>> m_pending;
+    std::unique_ptr<Runner> m_bridgeRunner;
+    QLabel *m_resolveStatus = nullptr;
+    QWidget *m_resolveButtons = nullptr;
+    QPushButton *m_addToResolve = nullptr;
+    QPushButton *m_newProject = nullptr;
 };
 
 } // namespace ghostrun::app
