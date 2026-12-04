@@ -7,6 +7,7 @@
 #include "app/settingsdialog.h"
 #include "app/shared.h"
 #include "app/timepage.h"
+#include "app/trackspage.h"
 
 #include <KActionCollection>
 #include <KMessageWidget>
@@ -58,8 +59,7 @@ const PageInfo &info(qsizetype i)
         {QT_TRANSLATE_NOOP("MainWindow", "Library"), "folder-videos", nullptr},
         {QT_TRANSLATE_NOOP("MainWindow", "Videos"), "media-playback-start",
             QT_TRANSLATE_NOOP("MainWindow", "Videos arrive here with step 14 of the Qt port.")},
-        {QT_TRANSLATE_NOOP("MainWindow", "Tracks"), "chronometer",
-            QT_TRANSLATE_NOOP("MainWindow", "Tracks arrive here with step 13 of the Qt port.")},
+        {QT_TRANSLATE_NOOP("MainWindow", "Tracks"), "chronometer", nullptr},
     }};
     return Infos.at(static_cast<std::size_t>(i));
 }
@@ -116,6 +116,9 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_time, &TimePage::back, this, [this] { m_libraryNav->setCurrentWidget(m_library); });
     setPage(QStringLiteral("library"), m_libraryNav);
     setLibraryViews(m_library->views());
+
+    m_tracks = new TracksPage(m_shared, this);
+    setPage(QStringLiteral("runs"), m_tracks);
 
     m_drawer = new JobsDrawer(m_shared, this);
     m_drawer->setMinimumWidth(360);
@@ -208,6 +211,7 @@ QWidget *MainWindow::sidebar()
     layout->setSpacing(0);
 
     m_pages = new QListWidget(side);
+    m_pages->setObjectName(QStringLiteral("pages"));
     m_pages->setAccessibleName(tr("Pages"));
     m_pages->setFrameShape(QFrame::NoFrame);
     m_pages->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);

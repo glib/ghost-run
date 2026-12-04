@@ -118,7 +118,7 @@ private slots:
             window.shared()->taskRemove(QStringLiteral("library"));
             window.showJobs(false);
         }
-        auto *pages = window.findChild<QListWidget *>();
+        auto *pages = window.findChild<QListWidget *>(QStringLiteral("pages"));
         QVERIFY(pages != nullptr);
         QCOMPARE(pages->count(), 4);
         QCOMPARE(pages->item(0)->text(), QStringLiteral("Inbox"));
