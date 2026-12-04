@@ -13,6 +13,7 @@
 // It opens over the Library (double-click a clip, or Time it), with a back
 // button to return.
 
+#include "app/runner.h"
 #include "app/timestate.h"
 #include "app/timeworker.h"
 #include "ingest/model.h"
@@ -116,7 +117,7 @@ private:
     timepage::State m_state;
     std::int64_t m_shown = -1;
     std::unique_ptr<timepage::Decoder> m_decoder;
-    std::unique_ptr<timepage::Runner> m_runner;
+    std::unique_ptr<Runner> m_runner;
     /// Stops the preview being fetched for a clip no longer wanted.
     ingest::Cancel m_previewCancel;
     /// Set while the slider or the course list follows the state, not a click.

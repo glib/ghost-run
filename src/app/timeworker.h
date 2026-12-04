@@ -1,9 +1,9 @@
 #pragma once
 
-// The Time page's threads: a decoder that always works on the newest frame
-// asked for and skips the rest, so scrubbing never queues up, with the
-// frames decoded last kept for stepping back and forth; and a runner for
-// the slower jobs (a NAS clip's preview, auto-markers) one at a time.
+// The Time page's decoder thread: it always works on the newest frame asked
+// for and skips the rest, so scrubbing never queues up, and keeps the frames
+// decoded last for stepping back and forth. The slower jobs (a NAS clip's
+// preview, auto-markers) run on an `app::Runner` (runner.h).
 
 #include "base/error.h"
 #include "library/frames.h"
@@ -55,28 +55,6 @@ private:
     std::optional<Request> m_wanted;
     /// (path, index) → frame, oldest first. Only the decoder's thread uses it.
     std::deque<std::pair<std::pair<QString, std::int64_t>, library::frames::Frame>> m_cache;
-    std::jthread m_thread;
-};
-
-/// Runs jobs one at a time, in order, on a thread of its own. A job is told
-/// when the runner is going away so it can stop early.
-class Runner {
-public:
-    using Job = std::function<void(const std::stop_token &)>;
-
-    Runner();
-    ~Runner();
-    Runner(const Runner &) = delete;
-    Runner &operator=(const Runner &) = delete;
-    Runner(Runner &&) = delete;
-    Runner &operator=(Runner &&) = delete;
-
-    void run(Job job);
-
-private:
-    std::mutex m_mutex;
-    std::condition_variable_any m_wake;
-    std::deque<Job> m_jobs;
     std::jthread m_thread;
 };
 
