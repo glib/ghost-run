@@ -3,6 +3,7 @@
 #include "app/appearance.h"
 #include "app/dialogs.h"
 #include "app/flowlayout.h"
+#include "app/integrationsettings.h"
 #include "app/settingsdialog.h"
 #include "app/shared.h"
 #include "library/hydrate.h"
@@ -1036,6 +1037,7 @@ void LibraryPage::handle(Reply reply)
         m_state.clips = std::move(c->clips);
         fillViews();
         refill();
+        autoSyncStrava(m_shared);
     } else if (auto *b = std::get_if<BackupsReply>(&reply)) {
         m_state.backups = std::move(b->backups);
         fillViews();

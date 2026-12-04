@@ -1,5 +1,6 @@
 #include "app/libraryworker.h"
 
+#include "app/integrationsettings.h"
 #include "app/librarystate.h"
 #include "app/resolveprojects.h"
 #include "ingest/jobs.h"
@@ -60,33 +61,6 @@ void Worker::send(Command command, Cancel cancel)
 }
 
 namespace {
-
-QString libraryPath()
-{
-    return ingest::paths::join(library::dataDir(), QStringLiteral("library.sqlite3"));
-}
-
-/// Brings this machine's copy of a shared catalog up to date (was
-/// `catalog_ui::refresh_copy_quietly`), and keeps a connection that worked
-/// on the NAS.
-void refreshCopyQuietly()
-{
-    const auto cfg = library::shared::Config::load();
-    if (!cfg || !*cfg) {
-        return;
-    }
-    if (const auto r = library::shared::refreshCopy(**cfg, libraryPath(), false); !r) {
-        qWarning().noquote() << "Shared catalog: this machine's copy wasn't refreshed:" << r.error().message;
-        return;
-    }
-    const auto settings = ingest::Settings::load();
-    if (settings && settings->archive) {
-        if (const auto saved = library::shared::saveOnNas(**cfg, settings->archive->path); !saved) {
-            qWarning().noquote() << "Shared catalog: the connection wasn't saved on the NAS:"
-                                 << saved.error().message;
-        }
-    }
-}
 
 void sendClips(Library &library, const std::function<void(Reply)> &reply)
 {
@@ -396,7 +370,7 @@ void scan(
     if (const auto clips = library.clips()) {
         reply(BackupsReply {backups(*clips)});
     }
-    refreshCopyQuietly();
+    refreshCatalogCopyQuietly();
     std::optional<Result<library::catalog_backup::Report>> backedUp;
     if (c.backupTo) {
         if (const auto root = ingest::Root::destination(c.backupTo->archive); !root) {

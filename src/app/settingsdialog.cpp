@@ -2,7 +2,9 @@
 
 #include "app/appearance.h"
 #include "app/background.h"
+#include "app/integrationsettings.h"
 #include "app/shared.h"
+#include "app/updates.h"
 #include "ingest/paths.h"
 #include "ingest/settings.h"
 #include "library/power.h"
@@ -188,7 +190,7 @@ QVBoxLayout *column(QWidget *page)
 
 } // namespace
 
-SettingsDialog::SettingsDialog(Shared *shared, QWidget *parent)
+SettingsDialog::SettingsDialog(Shared *shared, Updates *updates, QWidget *parent)
     : KPageDialog(parent)
     , m_shared(shared)
 {
@@ -204,6 +206,14 @@ SettingsDialog::SettingsDialog(Shared *shared, QWidget *parent)
         ->setIcon(QIcon::fromTheme(QStringLiteral("view-media-visualization")));
     addPage(importPage(), tr("Import"))->setIcon(QIcon::fromTheme(QStringLiteral("folder-download")));
     addPage(resolvePage(), tr("DaVinci Resolve"))->setIcon(QIcon::fromTheme(QStringLiteral("video-display")));
+    addPage(new CatalogSettings(m_shared, this), tr("Shared catalog"))
+        ->setIcon(QIcon::fromTheme(QStringLiteral("network-server-database")));
+    addPage(new StravaSettings(m_shared, this), tr("Strava"))
+        ->setIcon(QIcon::fromTheme(QStringLiteral("cloud-download")));
+    if (updates != nullptr) {
+        addPage(updates->page(this), tr("Updates"))
+            ->setIcon(QIcon::fromTheme(QStringLiteral("system-software-update")));
+    }
     resize(760, 560);
 }
 

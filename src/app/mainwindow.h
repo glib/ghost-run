@@ -28,6 +28,7 @@ class JobsDrawer;
 class LibraryPage;
 class TimePage;
 class Shared;
+class Updates;
 
 class MainWindow : public KXmlGuiWindow {
     Q_OBJECT
@@ -75,6 +76,7 @@ private:
     ImportPage *m_inbox = nullptr;
     TracksPage *m_tracks = nullptr;
     VideosPage *m_videos = nullptr;
+    Updates *m_updates = nullptr;
     LibraryPage *m_library = nullptr;
     TimePage *m_time = nullptr;
     /// The Library, with the Time page over it while a clip is timed.

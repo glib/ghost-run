@@ -5,13 +5,18 @@
 #include <KDBusService>
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QIcon>
 
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
 
     KAboutData about(QStringLiteral(GHOST_RUN_APP_NAME), QStringLiteral("Ghost Run"), ghostrun::version(),
-        QStringLiteral("Import, time and review your race runs"), KAboutLicense::Unknown);
+        QStringLiteral("Import, time and review your race runs, and build videos in DaVinci Resolve."),
+        KAboutLicense::Unknown);
+    about.setHomepage(QStringLiteral("https://github.com/glib/ghost-run"));
+    about.setBugAddress(QByteArrayLiteral("https://github.com/glib/ghost-run/issues"));
+    about.setProgramLogo(QIcon::fromTheme(QStringLiteral("io.github.glib.GhostRun")));
     about.setDesktopFileName(QStringLiteral(GHOST_RUN_DESKTOP_ID));
     KAboutData::setApplicationData(about);
 
