@@ -3,15 +3,20 @@
 #include "app/appearance.h"
 #include "app/dialogs.h"
 #include "app/runner.h"
+#include "library/videos.h"
 #include "render/encode.h"
+#include "timer/matching.h"
 
 #include <KColorScheme>
+#include <QDate>
 #include <QDesktopServices>
 #include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QJsonObject>
 #include <QLabel>
+#include <QLineEdit>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
@@ -105,6 +110,7 @@ JobsDrawer::JobsDrawer(Shared *shared, QWidget *parent)
     dim(m_idle);
     layout->addWidget(m_idle);
     layout->addWidget(buildRenders(content));
+    layout->addWidget(buildResolve(content));
     layout->addStretch(1);
 
     connect(m_shared, &Shared::changed, this, [this](Change change) {
@@ -120,6 +126,23 @@ JobsDrawer::JobsDrawer(Shared *shared, QWidget *parent)
         case Change::Settings:
             showFolder();
             break;
+        case Change::Resolve:
+            if (auto sent = m_shared->takeRunsForResolve(); sent && !sent->second.isEmpty()) {
+                const QStringList ids = sent->second;
+                if (sent->first == ResolveTarget::Timeline) {
+                    begin({}, ids);
+                } else {
+                    askProjectName(static_cast<std::size_t>(ids.size()), [this, ids](const QString &name) {
+                        begin({PendingSend::Kind::NewProject, name, 0}, ids);
+                    });
+                }
+            }
+            break;
+        case Change::BuildVideo:
+            if (const auto id = m_shared->takeVideoToBuild()) {
+                buildVideo(*id);
+            }
+            break;
         default:
             break;
         }
@@ -131,11 +154,12 @@ JobsDrawer::JobsDrawer(Shared *shared, QWidget *parent)
 
 JobsDrawer::~JobsDrawer()
 {
-    // Stop a render running, and wait for it, before the drawer goes.
+    // Stop a render running, and wait for it and the bridge, before the drawer goes.
     if (m_cancel) {
         m_cancel->store(true);
     }
     m_runner.reset();
+    m_bridgeRunner.reset();
 }
 
 QString JobsDrawer::activity() const
@@ -263,6 +287,10 @@ void JobsDrawer::stopRenders()
         m_cancel->store(true);
     }
     say(tr("Stopping…"));
+    if (m_pending) {
+        m_pending.reset();
+        resolveSays(tr("Stopped: nothing was sent to Resolve."), true);
+    }
 }
 
 void JobsDrawer::clearRenders()
@@ -358,6 +386,7 @@ void JobsDrawer::rendered(const QString &runId, Result<library::Rendered> result
         }
     }
     next();
+    settle();
 }
 
 void JobsDrawer::showRenders()
@@ -383,6 +412,9 @@ void JobsDrawer::showRenders()
     m_clear->setEnabled(any([](const renders::Item &i) {
         return i.status != renders::Status::Queued && i.status != renders::Status::Rendering;
     }));
+    const bool anyDone = any([](const renders::Item &i) { return i.status == renders::Status::Done; });
+    m_addToResolve->setEnabled(anyDone);
+    m_newProject->setEnabled(anyDone);
     emit activityChanged(activity());
 }
 
@@ -544,6 +576,271 @@ JobsDrawer::Row JobsDrawer::taskRow(const Task &t)
         layout->addWidget(detail);
     }
     return Row {t.key, t.state, frame, detail, bar};
+}
+
+QWidget *JobsDrawer::buildResolve(QWidget *parent)
+{
+    auto *section = new QWidget(parent);
+    auto *v = new QVBoxLayout(section);
+    v->setContentsMargins(0, 0, 0, 0);
+    auto *title = new QLabel(tr("DaVinci Resolve"), section);
+    QFont bold = title->font();
+    bold.setBold(true);
+    title->setFont(bold);
+    v->addWidget(title);
+    m_resolveStatus = new QLabel(tr("Not checked yet."), section);
+    m_resolveStatus->setWordWrap(true);
+    m_resolveStatus->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    dim(m_resolveStatus);
+    v->addWidget(m_resolveStatus);
+    m_resolveButtons = new QWidget(section);
+    auto *buttons = new QHBoxLayout(m_resolveButtons);
+    buttons->setContentsMargins(0, 0, 0, 0);
+    auto *check = new QPushButton(tr("Check"), m_resolveButtons);
+    check->setToolTip(tr("See whether Resolve is running and which project is open"));
+    m_newProject = new QPushButton(tr("New project…"), m_resolveButtons);
+    m_newProject->setToolTip(tr("Start a Resolve project with the finished runs back to back: clips on V1, "
+                                "overlays on V2, proxies linked"));
+    m_addToResolve = new QPushButton(tr("Add to open timeline"), m_resolveButtons);
+    m_addToResolve->setToolTip(
+        tr("Put each finished overlay on the track above its clip in Resolve's current "
+           "timeline, adding clips that aren't there yet at its end"));
+    buttons->addStretch(1);
+    buttons->addWidget(check);
+    buttons->addWidget(m_newProject);
+    buttons->addWidget(m_addToResolve);
+    v->addWidget(m_resolveButtons);
+
+    connect(check, &QPushButton::clicked, this, [this] { checkResolve(); });
+    connect(m_addToResolve, &QPushButton::clicked, this, [this] {
+        if (auto items = finished(); !items.empty()) {
+            withBridge(tr("Adding the overlays in Resolve (copying any clip only on the NAS here first)…"),
+                [items](const resolve::Bridge &bridge) { return resolve::addOverlays(bridge, items); });
+        }
+    });
+    connect(m_newProject, &QPushButton::clicked, this, [this] {
+        const auto items = finished();
+        if (items.empty()) {
+            return;
+        }
+        askProjectName(items.size(), [this](const QString &name) {
+            // The runs as they are when the name is given.
+            makeProject(name, finished());
+        });
+    });
+    return section;
+}
+
+QString JobsDrawer::resolveStatus() const
+{
+    return m_resolveStatus->text();
+}
+
+void JobsDrawer::resolveSays(const QString &text, bool bad)
+{
+    m_resolveStatus->setText(text);
+    if (bad) {
+        const KColorScheme scheme(QPalette::Active, KColorScheme::View);
+        QPalette p = m_resolveStatus->palette();
+        p.setBrush(QPalette::WindowText, scheme.foreground(KColorScheme::NegativeText));
+        m_resolveStatus->setPalette(p);
+        m_resolveStatus->setForegroundRole(QPalette::WindowText);
+    } else {
+        m_resolveStatus->setPalette(QPalette());
+        dim(m_resolveStatus);
+    }
+}
+
+void JobsDrawer::checkResolve()
+{
+    withBridge(tr("Asking Resolve…"), [](const resolve::Bridge &bridge) -> Result<QString> {
+        GR_LET(reply, bridge.request(QJsonObject {{QStringLiteral("command"), QStringLiteral("status")}}));
+        return resolve::describeStatus(reply);
+    });
+}
+
+void JobsDrawer::withBridge(const QString &doing,
+    std::function<Result<QString>(const resolve::Bridge &)> work, const QString &failedPrefix, bool videos)
+{
+    m_resolveButtons->setEnabled(false);
+    resolveSays(doing, false);
+    if (!m_bridgeRunner) {
+        m_bridgeRunner = std::make_unique<Runner>();
+    }
+    const auto bridge = resolve::Bridge::make(m_shared->settings().resolveContainer);
+    m_bridgeRunner->run(
+        [this, bridge, work = std::move(work), failedPrefix, videos](const std::stop_token &) {
+            auto result = work(bridge);
+            QMetaObject::invokeMethod(
+                this,
+                [this, result = std::move(result), failedPrefix, videos] {
+                    m_resolveButtons->setEnabled(true);
+                    if (result) {
+                        resolveSays(*result, false);
+                    } else {
+                        resolveSays(failedPrefix + result.error().message, true);
+                    }
+                    // A project made or a video built is on the Videos page.
+                    if (videos || result) {
+                        m_shared->videosChanged();
+                    }
+                    showRenders();
+                },
+                Qt::QueuedConnection);
+        });
+}
+
+std::vector<resolve::Finished> JobsDrawer::finished(const QStringList &only) const
+{
+    std::vector<resolve::Finished> out;
+    for (const auto &i : m_items) {
+        if (i.status == renders::Status::Done && i.clip && i.out
+            && (only.isEmpty() || only.contains(i.runId))) {
+            out.push_back({i.runId, *i.clip, *i.out});
+        }
+    }
+    return out;
+}
+
+void JobsDrawer::makeProject(const QString &name, std::vector<resolve::Finished> items)
+{
+    // Back to back in the order ridden.
+    QHash<QString, std::pair<QString, QString>> order;
+    if (const auto db = dialogs::load(m_shared)) {
+        for (const auto &r : db->runs) {
+            order.insert(r.id, {timer::runOrderTime(r), r.id});
+        }
+    }
+    std::ranges::stable_sort(items, [&](const resolve::Finished &a, const resolve::Finished &b) {
+        return order.value(a.runId) < order.value(b.runId);
+    });
+    withBridge(tr("Making the project in Resolve (copying any clip only on the NAS here first)…"),
+        [name, items](const resolve::Bridge &bridge) { return resolve::createProject(bridge, name, items); });
+}
+
+void JobsDrawer::askProjectName(std::size_t runs, const std::function<void(QString)> &create)
+{
+    auto *entry = new QLineEdit;
+    entry->setText(tr("Ghost Run %1").arg(QDate::currentDate().toString(Qt::ISODate)));
+    entry->setAccessibleName(tr("Project name"));
+    dialogs::ask(this, tr("New Resolve project"),
+        tr("%1 %2 back to back, in the order ridden: each clip from a second before Start to the end of its "
+           "overlay on V1, the overlay above it on V2, proxies linked. It starts from Resolve's default "
+           "project "
+           "settings, at the first clip's frame rate and size.")
+            .arg(runs)
+            .arg(runs == 1 ? tr("run") : tr("runs")),
+        tr("Create"), entry, entry, [entry, create] { create(entry->text().trimmed()); });
+}
+
+void JobsDrawer::begin(const PendingSend &send, const QStringList &ids)
+{
+    const auto &settings = m_shared->settings();
+    if (!settings.runDatabase) {
+        say(tr("Choose your run database first (Settings)."));
+        return;
+    }
+    auto db = timer::TimerDatabase::load(*settings.runDatabase);
+    if (!db) {
+        say(tr("The run database couldn't be read: %1").arg(db.error().message));
+        return;
+    }
+    auto done = library::Library::openDefault().and_then([](library::Library l) { return l.renders(); });
+    const auto [ready, stale] = renders::splitRendered(
+        ids, *db, done.value_or(QHash<QString, library::Rendered>()), settings.ghost);
+    renders::queue(m_items, ids, std::move(*db));
+    for (const auto &r : ready) {
+        const auto it
+            = std::ranges::find_if(m_items, [&](const renders::Item &i) { return i.runId == r.runId; });
+        if (it != m_items.end() && it->status == renders::Status::Queued) {
+            it->clip = r.clip;
+            it->out = r.overlay;
+            it->status = renders::Status::Done;
+            it->detail = tr("Already rendered; starts at clip frame %1 (timecode %2)")
+                             .arg(r.firstFrame)
+                             .arg(r.timecode);
+        }
+    }
+    m_pending = {send, ids};
+    if (!stale.isEmpty()) {
+        m_running = true;
+    }
+    resolveSays(stale.isEmpty() ? tr("Sending the runs to Resolve…")
+                                : tr("Rendering %1 %2 first, then sending the runs to Resolve…")
+                                      .arg(stale.size())
+                                      .arg(stale.size() == 1 ? tr("overlay") : tr("overlays")),
+        false);
+    next();
+    settle();
+}
+
+void JobsDrawer::settle()
+{
+    if (!m_pending) {
+        return;
+    }
+    const QStringList &ids = m_pending->second;
+    const bool waiting = std::ranges::any_of(m_items, [&](const renders::Item &i) {
+        return ids.contains(i.runId)
+            && (i.status == renders::Status::Queued || i.status == renders::Status::Rendering);
+    });
+    if (waiting) {
+        return;
+    }
+    const auto [send, sent] = *std::exchange(m_pending, std::nullopt);
+    const auto &settings = m_shared->settings();
+    if (send.kind == PendingSend::Kind::Video) {
+        withBridge(
+            tr("Building the video in Resolve (copying any clip only on the NAS here first)…"),
+            [id = send.video, db = settings.runDatabase, kit = settings.brandKit](
+                const resolve::Bridge &bridge) { return resolve::createVideo(bridge, id, db, kit); },
+            tr("The video wasn't built: "), true);
+        return;
+    }
+    auto items = finished(sent);
+    if (items.empty()) {
+        resolveSays(
+            tr("None of the runs has an overlay, so nothing was sent to Resolve: see the list for why."),
+            true);
+        return;
+    }
+    if (const auto missing = static_cast<std::size_t>(sent.size()) - items.size(); missing > 0) {
+        say(tr("%1 of the %2 runs couldn't be rendered and were left out (see the list).")
+                .arg(missing)
+                .arg(sent.size()));
+    }
+    if (send.kind == PendingSend::Kind::Timeline) {
+        withBridge(tr("Adding the overlays in Resolve (copying any clip only on the NAS here first)…"),
+            [items](const resolve::Bridge &bridge) { return resolve::addOverlays(bridge, items); });
+    } else {
+        makeProject(send.name, std::move(items));
+    }
+}
+
+void JobsDrawer::buildVideo(std::int64_t id)
+{
+    auto video = library::Library::openDefault().and_then(
+        [id](library::Library l) { return library::videos::video(l, id); });
+    if (!video) {
+        resolveSays(tr("The video couldn't be read: %1").arg(video.error().message), true);
+        return;
+    }
+    if (!*video) {
+        return;
+    }
+    QStringList timers;
+    for (const auto &item : (*video)->items) {
+        if (item.timer) {
+            timers << *item.timer;
+        }
+    }
+    const PendingSend send {PendingSend::Kind::Video, {}, id};
+    if (timers.isEmpty()) {
+        m_pending = {send, {}};
+        settle();
+    } else {
+        begin(send, timers);
+    }
 }
 
 } // namespace ghostrun::app

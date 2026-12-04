@@ -15,7 +15,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
 
 /// The bridge's source, written out before each run.
-pub const SCRIPT: &str = include_str!("resolve_bridge.py");
+pub const SCRIPT: &str = include_str!("../../../src/app/resolve_bridge.py");
 /// The Distrobox Resolve is in, if none is set.
 pub const DEFAULT_CONTAINER: &str = "davincibox";
 /// How long Resolve gets to answer (the first `distrobox enter` can start the box).
