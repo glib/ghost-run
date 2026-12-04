@@ -8,6 +8,7 @@
 #include "app/shared.h"
 #include "app/timepage.h"
 #include "app/trackspage.h"
+#include "app/videospage.h"
 
 #include <KActionCollection>
 #include <KMessageWidget>
@@ -57,8 +58,7 @@ const PageInfo &info(qsizetype i)
     static const std::array<PageInfo, 4> Infos {{
         {QT_TRANSLATE_NOOP("MainWindow", "Inbox"), "folder-download", nullptr},
         {QT_TRANSLATE_NOOP("MainWindow", "Library"), "folder-videos", nullptr},
-        {QT_TRANSLATE_NOOP("MainWindow", "Videos"), "media-playback-start",
-            QT_TRANSLATE_NOOP("MainWindow", "Videos arrive here with step 14 of the Qt port.")},
+        {QT_TRANSLATE_NOOP("MainWindow", "Videos"), "media-playback-start", nullptr},
         {QT_TRANSLATE_NOOP("MainWindow", "Tracks"), "chronometer", nullptr},
     }};
     return Infos.at(static_cast<std::size_t>(i));
@@ -116,6 +116,9 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_time, &TimePage::back, this, [this] { m_libraryNav->setCurrentWidget(m_library); });
     setPage(QStringLiteral("library"), m_libraryNav);
     setLibraryViews(m_library->views());
+
+    m_videos = new VideosPage(m_shared, this);
+    setPage(QStringLiteral("videos"), m_videos);
 
     m_tracks = new TracksPage(m_shared, this);
     setPage(QStringLiteral("runs"), m_tracks);

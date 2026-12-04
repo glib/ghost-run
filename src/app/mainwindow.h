@@ -23,6 +23,7 @@ namespace ghostrun::app {
 
 class ImportPage;
 class TracksPage;
+class VideosPage;
 class JobsDrawer;
 class LibraryPage;
 class TimePage;
@@ -73,6 +74,7 @@ private:
     QWidget *m_viewsSlot = nullptr;
     ImportPage *m_inbox = nullptr;
     TracksPage *m_tracks = nullptr;
+    VideosPage *m_videos = nullptr;
     LibraryPage *m_library = nullptr;
     TimePage *m_time = nullptr;
     /// The Library, with the Time page over it while a clip is timed.
