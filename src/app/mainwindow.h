@@ -21,6 +21,7 @@ class QToolButton;
 
 namespace ghostrun::app {
 
+class ImportPage;
 class JobsDrawer;
 class LibraryPage;
 class TimePage;
@@ -69,6 +70,7 @@ private:
     QListWidget *m_pages = nullptr;
     QWidget *m_views = nullptr;
     QWidget *m_viewsSlot = nullptr;
+    ImportPage *m_inbox = nullptr;
     LibraryPage *m_library = nullptr;
     TimePage *m_time = nullptr;
     /// The Library, with the Time page over it while a clip is timed.

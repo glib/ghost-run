@@ -1,6 +1,7 @@
 #include "app/mainwindow.h"
 
 #include "app/appearance.h"
+#include "app/importpage.h"
 #include "app/jobsdrawer.h"
 #include "app/librarypage.h"
 #include "app/settingsdialog.h"
@@ -45,6 +46,7 @@ namespace {
 struct PageInfo {
     const char *title;
     const char *icon;
+    /// The placeholder until the page is ported (none once it is).
     const char *later;
 };
 
@@ -52,10 +54,8 @@ struct PageInfo {
 const PageInfo &info(qsizetype i)
 {
     static const std::array<PageInfo, 4> Infos {{
-        {QT_TRANSLATE_NOOP("MainWindow", "Inbox"), "folder-download",
-            QT_TRANSLATE_NOOP("MainWindow", "The Inbox arrives here with step 12 of the Qt port.")},
-        {QT_TRANSLATE_NOOP("MainWindow", "Library"), "folder-videos",
-            QT_TRANSLATE_NOOP("MainWindow", "The Library arrives here with step 10 of the Qt port.")},
+        {QT_TRANSLATE_NOOP("MainWindow", "Inbox"), "folder-download", nullptr},
+        {QT_TRANSLATE_NOOP("MainWindow", "Library"), "folder-videos", nullptr},
         {QT_TRANSLATE_NOOP("MainWindow", "Videos"), "media-playback-start",
             QT_TRANSLATE_NOOP("MainWindow", "Videos arrive here with step 14 of the Qt port.")},
         {QT_TRANSLATE_NOOP("MainWindow", "Tracks"), "chronometer",
@@ -76,7 +76,8 @@ MainWindow::MainWindow(QWidget *parent)
 
     m_stack = new QStackedWidget(this);
     for (qsizetype i = 0; i < Pages.size(); ++i) {
-        auto *placeholder = new QLabel(tr(info(i).later), m_stack);
+        // Pages not ported yet say when they arrive; the others replace theirs.
+        auto *placeholder = new QLabel(info(i).later != nullptr ? tr(info(i).later) : QString(), m_stack);
         placeholder->setAlignment(Qt::AlignCenter);
         placeholder->setWordWrap(true);
         dim(placeholder);
@@ -101,6 +102,10 @@ MainWindow::MainWindow(QWidget *parent)
     split->setCollapsible(0, false);
     split->setCollapsible(1, false);
     setCentralWidget(split);
+
+    m_inbox = new ImportPage(m_shared, this);
+    connect(m_inbox, &ImportPage::wantSettings, this, [this] { openSettings(); });
+    setPage(QStringLiteral("import"), m_inbox);
 
     // The Time page opens over the Library, with a back button to return.
     m_libraryNav = new QStackedWidget(this);

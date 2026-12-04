@@ -2,6 +2,7 @@
 // courses, what each marker and the timing say, auto-markers' outcomes,
 // commits' messages, and the decoder working on the newest frame asked for.
 
+#include "app/runner.h"
 #include "app/timestate.h"
 #include "app/timeworker.h"
 #include "timer/database.h"
@@ -309,7 +310,7 @@ private slots:
         std::mutex mutex;
         QStringList ran;
         {
-            Runner runner;
+            app::Runner runner;
             for (const QString &name : {QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c")}) {
                 runner.run([&, name](const std::stop_token &) {
                     const std::scoped_lock lock(mutex);
