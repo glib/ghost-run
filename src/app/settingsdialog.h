@@ -2,9 +2,8 @@
 
 // The app's settings (was crates/app/src/settings_dialog.rs): appearance,
 // footage folders, the run database and other files, overlays, where imports
-// go and DaVinci Resolve. Each change is saved as it's made, as before.
-// Sharing the catalog, Strava and updates join it with step 15 of decision
-// 0010.
+// go, DaVinci Resolve, Strava, the shared catalog and updates. Each change
+// is saved as it's made, as before.
 
 #include <KPageDialog>
 #include <QString>
@@ -15,6 +14,7 @@
 namespace ghostrun::app {
 
 class Shared;
+class Updates;
 
 /// The warning shown when other machines sharing the catalog keep their
 /// local copies somewhere else than `local` (#77), if any does.
@@ -25,7 +25,8 @@ class SettingsDialog : public KPageDialog {
     Q_OBJECT
 
 public:
-    explicit SettingsDialog(Shared *shared, QWidget *parent = nullptr);
+    /// `updates` adds the Updates page (the window's checker).
+    explicit SettingsDialog(Shared *shared, Updates *updates = nullptr, QWidget *parent = nullptr);
 
     /// Asks for a folder and adds it to the footage folders.
     static void addFolder(Shared *shared, QWidget *parent);

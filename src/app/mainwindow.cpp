@@ -2,12 +2,14 @@
 
 #include "app/appearance.h"
 #include "app/importpage.h"
+#include "app/integrationsettings.h"
 #include "app/jobsdrawer.h"
 #include "app/librarypage.h"
 #include "app/settingsdialog.h"
 #include "app/shared.h"
 #include "app/timepage.h"
 #include "app/trackspage.h"
+#include "app/updates.h"
 #include "app/videospage.h"
 
 #include <KActionCollection>
@@ -93,6 +95,8 @@ MainWindow::MainWindow(QWidget *parent)
         message->setWordWrap(true);
         contentLayout->addWidget(message);
     }
+    m_updates = new Updates(m_shared, this);
+    contentLayout->addWidget(updateBanner(m_updates, content));
     contentLayout->addWidget(m_stack, 1);
 
     auto *split = new QSplitter(Qt::Horizontal, this);
@@ -185,6 +189,8 @@ MainWindow::MainWindow(QWidget *parent)
     if (!selectPage(start)) {
         selectPage(QStringLiteral("library"));
     }
+    m_updates->start();
+    keepCatalogCopy(this);
     if (start == QLatin1String("jobs")) {
         showJobs(true);
     }
@@ -362,7 +368,7 @@ void MainWindow::openSettings()
         m_settings->activateWindow();
         return;
     }
-    auto *dialog = new SettingsDialog(m_shared, this);
+    auto *dialog = new SettingsDialog(m_shared, m_updates, this);
     m_settings = dialog;
     dialog->show();
 }
