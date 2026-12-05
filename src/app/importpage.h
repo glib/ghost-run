@@ -18,8 +18,10 @@
 #include "app/runner.h"
 
 #include <QHash>
+#include <QStringList>
 #include <QWidget>
 #include <memory>
+#include <vector>
 
 class KMessageWidget;
 class QAction;
@@ -79,7 +81,12 @@ private:
         QCheckBox *check = nullptr;
         QLabel *thumb = nullptr;
         QLabel *status = nullptr;
-        QToolButton *keep = nullptr;
+        QCheckBox *keep = nullptr;
+    };
+    /// A day's heading, which ticks its new clips.
+    struct Day {
+        QCheckBox *box = nullptr;
+        QStringList clips;
     };
 
     void build();
@@ -113,6 +120,7 @@ private:
     ingest::Cancel m_cancel;
     ingest::Events m_events;
     QHash<QString, Row> m_rows;
+    std::vector<Day> m_days;
     /// Set while the rows follow the state, so that isn't taken as a click.
     bool m_syncing = false;
 
@@ -130,8 +138,11 @@ private:
     QVBoxLayout *m_list = nullptr;
     QLabel *m_summary = nullptr;
     QCheckBox *m_keepAll = nullptr;
-    QPushButton *m_stop = nullptr;
-    QPushButton *m_import = nullptr;
+    QAction *m_importAction = nullptr;
+    QAction *m_stopAction = nullptr;
+    QAction *m_fromFolder = nullptr;
+    QAction *m_destinations = nullptr;
+    QAction *m_separator = nullptr;
     QProgressBar *m_progress = nullptr;
     QTimer *m_eventTimer = nullptr;
     QTimer *m_cardTimer = nullptr;

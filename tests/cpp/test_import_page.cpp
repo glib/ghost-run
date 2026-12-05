@@ -258,12 +258,7 @@ private slots:
         QCOMPARE(page.clipStatus(first), QStringLiteral("New"));
         QVERIFY2(page.summary().startsWith(QStringLiteral("2 clips · 0 already on the NAS · 2 ticked")),
             qPrintable(page.summary()));
-        QPushButton *button = nullptr;
-        for (auto *b : page.findChildren<QPushButton *>()) {
-            if (b->text().startsWith(QStringLiteral("Import"))) {
-                button = b;
-            }
-        }
+        QAction *button = page.toolbarActions().at(0);
         QVERIFY(button != nullptr);
         QCOMPARE(button->text(), QStringLiteral("Import 2 clips"));
         page.tick(second, false);

@@ -11,6 +11,7 @@
 #include "timer/edit.h"
 #include "timer/timing.h"
 
+#include <KActionMenu>
 #include <KColorScheme>
 #include <KMessageWidget>
 #include <QAction>
@@ -21,8 +22,8 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QPushButton>
-#include <QShortcut>
 #include <QSplitter>
+#include <QStyle>
 #include <QTableWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -86,19 +87,9 @@ TracksPage::TracksPage(Shared *shared, QWidget *parent)
 void TracksPage::build()
 {
     auto *layout = new QVBoxLayout(this);
-
-    auto *top = new QHBoxLayout;
-    top->addWidget(heading(tr("Tracks"), this));
-    top->addStretch();
-    auto *reloadButton = new QToolButton(this);
-    reloadButton->setIcon(QIcon::fromTheme(QStringLiteral("view-refresh")));
-    reloadButton->setToolTip(tr("Reload the run database (F5)"));
-    reloadButton->setAccessibleName(tr("Reload"));
-    reloadButton->setAutoRaise(true);
-    top->addWidget(reloadButton);
-    layout->addLayout(top);
-    auto *f5 = new QShortcut(QKeySequence(Qt::Key_F5), this);
-    f5->setContext(Qt::WidgetWithChildrenShortcut);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    const int gap = style()->pixelMetric(QStyle::PM_LayoutHorizontalSpacing);
 
     m_banner = new KMessageWidget(this);
     m_banner->setMessageType(KMessageWidget::Information);
@@ -117,18 +108,21 @@ void TracksPage::build()
     auto *side = new QWidget(split);
     auto *sideLayout = new QVBoxLayout(side);
     sideLayout->setContentsMargins(0, 0, 0, 0);
-    sideLayout->addWidget(heading(tr("Ridden most lately"), side));
+    sideLayout->setSpacing(0);
+    auto *sideTitle = heading(tr("Ridden most lately"), side);
+    sideTitle->setContentsMargins(gap, gap, gap, gap / 2);
+    sideLayout->addWidget(sideTitle);
     m_list = new QListWidget(side);
     m_list->setAccessibleName(tr("Courses"));
-    m_list->setMinimumWidth(220);
+    m_list->setFrameShape(QFrame::NoFrame);
+    m_list->setMinimumWidth(fontMetrics().averageCharWidth() * 26);
     m_list->setWordWrap(true);
     m_list->setTextElideMode(Qt::ElideRight);
     sideLayout->addWidget(m_list, 1);
 
     auto *main = new QWidget(split);
     auto *v = new QVBoxLayout(main);
-    v->setContentsMargins(0, 0, 0, 0);
-    v->setSpacing(8);
+    v->setContentsMargins(gap, gap, gap, 0);
     m_summary = label(main);
     QFont bold = m_summary->font();
     bold.setBold(true);
@@ -146,13 +140,10 @@ void TracksPage::build()
     for (QLabel *l : {m_pb, m_latest, m_target}) {
         l->setWordWrap(false);
     }
-    m_targetButton = new QPushButton(tr("Target…"), main);
-    m_targetButton->setToolTip(tr("Set a lap time to chase on this course"));
     stats->addWidget(m_pb);
     stats->addWidget(m_latest);
     stats->addWidget(m_target);
     stats->addStretch();
-    stats->addWidget(m_targetButton);
     v->addLayout(stats);
     m_chart = new trackchart::Widget(main);
     v->addWidget(m_chart);
@@ -162,48 +153,50 @@ void TracksPage::build()
     m_gaps = label(main, true);
     v->addWidget(m_gaps);
 
-    m_actions = new QWidget(main);
-    auto *actions = new QHBoxLayout(m_actions);
-    actions->setContentsMargins(0, 0, 0, 0);
-    m_selected = new QLabel(m_actions);
-    auto *moveTo = new QPushButton(tr("Move to course…"), m_actions);
-    auto *ignore = new QPushButton(tr("Ignore"), m_actions);
-    ignore->setToolTip(tr("Leave these out of best and optimal laps (they stay in the database)"));
-    auto *include = new QPushButton(tr("Count again"), m_actions);
-    auto *render = new QPushButton(tr("Render overlays"), m_actions);
-    render->setToolTip(tr("Render these runs' timer overlays (in Jobs)"));
-    auto *toResolve = new QToolButton(m_actions);
-    toResolve->setText(tr("Resolve"));
-    toResolve->setAccessibleName(tr("Send to Resolve"));
-    toResolve->setPopupMode(QToolButton::InstantPopup);
-    toResolve->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    auto *resolve = new QMenu(toResolve);
-    resolve->setToolTipsVisible(true);
-    resolve
-        ->addAction(tr("Add to open timeline"), this,
+    // The toolbar's actions: the course's target, then what to do with the ticked runs.
+    m_targetAction = new QAction(QIcon::fromTheme(QStringLiteral("flag")), tr("Target…"), this);
+    m_targetAction->setToolTip(tr("Set a lap time to chase on this course"));
+    m_separator = new QAction(this);
+    m_separator->setSeparator(true);
+    m_moveTo = new QAction(QIcon::fromTheme(QStringLiteral("go-jump")), tr("Move to Course…"), this);
+    m_moveTo->setToolTip(tr("Move the ticked runs to another course"));
+    m_ignore = new QAction(QIcon::fromTheme(QStringLiteral("view-hidden")), tr("Ignore"), this);
+    m_ignore->setToolTip(
+        tr("Leave the ticked runs out of best and optimal laps (they stay in the database)"));
+    m_include = new QAction(QIcon::fromTheme(QStringLiteral("view-visible")), tr("Count Again"), this);
+    m_include->setToolTip(tr("Count the ticked runs in best and optimal laps again"));
+    m_render = new QAction(QIcon::fromTheme(QStringLiteral("media-record")), tr("Render Overlays"), this);
+    m_render->setToolTip(tr("Render the ticked runs' timer overlays (in Jobs)"));
+    m_toResolve = new KActionMenu(QIcon::fromTheme(QStringLiteral("document-send")), tr("Resolve"), this);
+    m_toResolve->setPopupMode(QToolButton::InstantPopup);
+    m_toResolve->setToolTip(tr("Send the ticked runs to Resolve"));
+    m_toResolve->menu()->setToolTipsVisible(true);
+    m_toResolve->menu()
+        ->addAction(tr("Add to Open Timeline"), this,
             [this] { m_shared->sendToResolve(ResolveTarget::Timeline, ticked()); })
         ->setToolTip(tr("Put each overlay on the track above its clip in Resolve's current timeline, adding "
                         "clips that aren't there yet at its end"));
-    resolve
-        ->addAction(tr("New video in Resolve…"), this,
+    m_toResolve->menu()
+        ->addAction(tr("New Resolve Project…"), this,
             [this] { m_shared->sendToResolve(ResolveTarget::NewProject, ticked()); })
         ->setToolTip(
             tr("Start a Resolve project with these runs back to back (clips on V1, overlays on V2)"));
-    toResolve->setMenu(resolve);
-    auto *remove = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-delete")), tr("Delete…"), m_actions);
-    actions->addWidget(m_selected, 1);
-    for (QWidget *w : {static_cast<QWidget *>(moveTo), static_cast<QWidget *>(ignore),
-             static_cast<QWidget *>(include), static_cast<QWidget *>(render),
-             static_cast<QWidget *>(toResolve), static_cast<QWidget *>(remove)}) {
-        actions->addWidget(w);
-    }
-    m_actions->hide();
-    v->addWidget(m_actions);
+    m_remove = new QAction(QIcon::fromTheme(QStringLiteral("edit-delete")), tr("Delete…"), this);
+    m_remove->setToolTip(tr("Delete the ticked runs from the run database"));
+    m_remove->setShortcut(QKeySequence::Delete);
+    m_remove->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    addAction(m_remove);
+    m_selected = label(main);
+    dim(m_selected);
+    v->addWidget(m_selected);
 
     m_board = new QTableWidget(main);
     m_board->setAccessibleName(tr("Runs on this course"));
     m_board->setSelectionMode(QAbstractItemView::NoSelection);
     m_board->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_board->setShowGrid(false);
+    m_board->setAlternatingRowColors(true);
+    m_board->setContextMenuPolicy(Qt::ActionsContextMenu);
     m_board->verticalHeader()->hide();
     m_board->horizontalHeader()->setStretchLastSection(true);
     m_board->setMinimumHeight(160);
@@ -214,17 +207,12 @@ void TracksPage::build()
     split->setStretchFactor(1, 1);
     split->setCollapsible(0, false);
     split->setCollapsible(1, false);
+    split->setHandleWidth(1);
     layout->addWidget(split, 1);
-
-    m_status = label(this);
-    layout->addWidget(m_status);
-
-    const auto again = [this] {
-        reload();
-        say(tr("Reloaded."));
-    };
-    connect(reloadButton, &QToolButton::clicked, this, again);
-    connect(f5, &QShortcut::activated, this, again);
+    for (QAction *a :
+        {m_moveTo, m_ignore, m_include, m_render, static_cast<QAction *>(m_toResolve), m_remove}) {
+        m_board->addAction(a);
+    }
     connect(
         choose, &QAction::triggered, this, [this] { SettingsDialog::chooseDatabase(m_shared, this, false); });
     connect(
@@ -239,12 +227,13 @@ void TracksPage::build()
             tick(item->data(Qt::UserRole).toString(), item->checkState() == Qt::Checked);
         }
     });
-    connect(m_targetButton, &QPushButton::clicked, this, [this] { askTarget(); });
-    connect(moveTo, &QPushButton::clicked, this, [this] { moveTicked(); });
-    connect(ignore, &QPushButton::clicked, this, [this] { ignoreTicked(); });
-    connect(include, &QPushButton::clicked, this, [this] { countTicked(); });
-    connect(render, &QPushButton::clicked, this, [this] { m_shared->renderRuns(ticked()); });
-    connect(remove, &QPushButton::clicked, this, [this] { askDelete(); });
+    connect(m_targetAction, &QAction::triggered, this, [this] { askTarget(); });
+    connect(m_moveTo, &QAction::triggered, this, [this] { moveTicked(); });
+    connect(m_ignore, &QAction::triggered, this, [this] { ignoreTicked(); });
+    connect(m_include, &QAction::triggered, this, [this] { countTicked(); });
+    connect(m_render, &QAction::triggered, this, [this] { m_shared->renderRuns(ticked()); });
+    connect(m_remove, &QAction::triggered, this, [this] { askDelete(); });
+    refreshActions();
 }
 
 void TracksPage::reload()
@@ -341,7 +330,7 @@ void TracksPage::editTicked(
     }
     // A successful edit tells every page, this one too, which reloads.
     if (auto result = dialogs::edit<void>(m_shared, change); !result) {
-        say(result.error().message);
+        say(result.error().message, true);
         return;
     }
     say(tr("%1 Saved; the previous version is in the backups folder beside it.").arg(done));
@@ -385,7 +374,7 @@ void TracksPage::askDelete()
 void TracksPage::moveTicked()
 {
     dialogs::moveRuns(m_shared, this, ticked(), m_course,
-        [this](const Result<QString> &result) { say(result ? *result : result.error().message); });
+        [this](const Result<QString> &result) { say(result ? *result : result.error().message, !result); });
 }
 
 void TracksPage::setTarget(const QString &text)
@@ -395,16 +384,16 @@ void TracksPage::setTarget(const QString &text)
     }
     const auto parsed = parseTarget(text);
     if (!parsed) {
-        say(parsed.error().message);
+        say(parsed.error().message, true);
         return;
     }
     auto library = Library::openDefault();
     if (!library) {
-        say(tr("Library could not be opened: %1").arg(library.error().message));
+        say(tr("Library could not be opened: %1").arg(library.error().message), true);
         return;
     }
     if (auto saved = library->setTarget(*m_course, *parsed); !saved) {
-        say(saved.error().message);
+        say(saved.error().message, true);
         return;
     }
     say(*parsed ? tr("Target set: %1.").arg(time(**parsed)) : tr("Target cleared."));
@@ -461,11 +450,11 @@ void TracksPage::refresh()
     const auto course = std::ranges::find_if(
         m_db->courses, [&](const timer::Course &c) { return m_course && c.id == *m_course; });
     const bool any = course != m_db->courses.end();
-    for (QWidget *w :
-        {static_cast<QWidget *>(m_segment), static_cast<QWidget *>(m_pb), static_cast<QWidget *>(m_latest),
-            static_cast<QWidget *>(m_target), static_cast<QWidget *>(m_targetButton),
-            static_cast<QWidget *>(m_chart), static_cast<QWidget *>(m_legend), static_cast<QWidget *>(m_gaps),
-            static_cast<QWidget *>(m_board)}) {
+    m_targetAction->setEnabled(any);
+    for (QWidget *w : {static_cast<QWidget *>(m_segment), static_cast<QWidget *>(m_pb),
+             static_cast<QWidget *>(m_latest), static_cast<QWidget *>(m_target),
+             static_cast<QWidget *>(m_chart), static_cast<QWidget *>(m_legend),
+             static_cast<QWidget *>(m_gaps), static_cast<QWidget *>(m_board)}) {
         w->setVisible(any);
     }
     if (!any) {
@@ -597,18 +586,23 @@ void TracksPage::fillBoard(const timer::CourseBoard &board)
 void TracksPage::refreshActions()
 {
     const auto n = static_cast<std::size_t>(m_ticked.size());
-    m_actions->setVisible(n > 0);
-    m_selected->setText(tr("%1 selected").arg(count(n)));
+    for (QAction *a :
+        {m_moveTo, m_ignore, m_include, m_render, static_cast<QAction *>(m_toResolve), m_remove}) {
+        a->setEnabled(n > 0);
+    }
+    m_selected->setText(
+        n > 0 ? tr("%1 ticked").arg(count(n)) : tr("Tick runs to move, ignore, render or delete them."));
 }
 
-void TracksPage::say(const QString &text)
+void TracksPage::say(const QString &text, bool error)
 {
-    m_status->setText(text);
+    m_status = text;
+    m_shared->say(text, error ? Shared::Tone::Error : Shared::Tone::Info);
 }
 
 QString TracksPage::status() const
 {
-    return m_status->text();
+    return m_status;
 }
 
 QString TracksPage::summary() const
@@ -654,17 +648,18 @@ QString TracksPage::cell(int row, int column) const
 
 QList<QAction *> TracksPage::toolbarActions() const
 {
-    return {};
+    return {m_targetAction, m_separator, m_moveTo, m_ignore, m_include, m_render, m_toResolve, m_remove};
 }
 
 bool TracksPage::canReload() const
 {
-    return false;
+    return m_shared->settings().runDatabase.has_value();
 }
 
 void TracksPage::reloadPage()
 {
-    (void)this;
+    reload();
+    say(tr("Reloaded."));
 }
 
 bool TracksPage::findInPage()
