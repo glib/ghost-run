@@ -71,3 +71,4 @@ install-next:
 	  packaging/$(APP_ID).desktop > $(DESTDIR)$(PREFIX)/share/applications/$(NEXT_ID).desktop
 	@$(if $(DESTDIR),true,sh packaging/refresh-menus.sh $(PREFIX)/share/applications $(PREFIX)/share/icons)
 	@echo "Installed. Launcher runs: $(NEXT_EXEC)"
+	@sh packaging/check-kde-look.sh

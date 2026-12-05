@@ -247,17 +247,17 @@ QString verdict(const timer::Preview &preview)
 QString nextLabel(const std::optional<timer::Preview> &preview)
 {
     if (preview && preview->next) {
-        return tr("Set %1 here").arg(*preview->next);
+        return tr("Set %1 Here").arg(*preview->next);
     }
-    return tr("All markers set");
+    return tr("All Markers Set");
 }
 
 QString commitLabel(const State &state)
 {
     if (!state.runId) {
-        return tr("Commit run");
+        return tr("Commit Run");
     }
-    return state.unsaved ? tr("Update run") : tr("Committed");
+    return state.unsaved ? tr("Update Run") : tr("Committed");
 }
 
 QString commitTip(const State &state)
@@ -273,7 +273,7 @@ bool canCommit(const State &state, const std::optional<timer::Preview> &preview)
 
 QString discardLabel(const State &state)
 {
-    return state.runId ? tr("Discard changes") : tr("Clear markers");
+    return state.runId ? tr("Discard Changes") : tr("Clear Markers");
 }
 
 QString referenceText(const State &state)

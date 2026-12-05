@@ -147,7 +147,7 @@ private slots:
         QVERIFY(preview.has_value());
         QCOMPARE(preview->names,
             QStringList({QStringLiteral("Start"), QStringLiteral("S1"), QStringLiteral("Finish")}));
-        QCOMPARE(nextLabel(preview), QStringLiteral("Set Start here"));
+        QCOMPARE(nextLabel(preview), QStringLiteral("Set Start Here"));
         QCOMPARE(verdict(*preview), QStringLiteral("Best lap here: 0:10.000."));
         QVERIFY(!canCommit(s, preview));
 
@@ -155,7 +155,7 @@ private slots:
         setMarker(s, QStringLiteral("S1"), 120);
         setMarker(s, QStringLiteral("Finish"), 330);
         preview = currentPreview(s);
-        QCOMPARE(nextLabel(preview), QStringLiteral("All markers set"));
+        QCOMPARE(nextLabel(preview), QStringLiteral("All Markers Set"));
         const auto rows = timingRows(*preview);
         QCOMPARE(rows.size(), 3U);
         QCOMPARE(rows[0].name, QStringLiteral("Sector 1"));
@@ -167,8 +167,8 @@ private slots:
         QCOMPARE(rows[2].time, QStringLiteral("0:11.000"));
         QCOMPARE(verdict(*preview), QStringLiteral("Would be 2nd of 2 on this course."));
         QVERIFY(canCommit(s, preview));
-        QCOMPARE(commitLabel(s), QStringLiteral("Commit run"));
-        QCOMPARE(discardLabel(s), QStringLiteral("Clear markers"));
+        QCOMPARE(commitLabel(s), QStringLiteral("Commit Run"));
+        QCOMPARE(discardLabel(s), QStringLiteral("Clear Markers"));
         QCOMPARE(commitStatus(QStringLiteral("run_x"), preview),
             QStringLiteral(
                 "Saved as run_x: lap 0:11.000, +1.000 on the best. The previous database is in the "
@@ -215,7 +215,7 @@ private slots:
         opened(s, clip(QStringLiteral("/f/A.MP4"), 400), std::nullopt, &run);
         QCOMPARE(commitLabel(s), QStringLiteral("Committed"));
         QCOMPARE(commitTip(s), QStringLiteral("Save these markers to run_2026_09_01_001"));
-        QCOMPARE(discardLabel(s), QStringLiteral("Discard changes"));
+        QCOMPARE(discardLabel(s), QStringLiteral("Discard Changes"));
         QVERIFY(canUseAsReference(s));
         automarkers::Reference r;
         r.runId = run.id;
@@ -226,7 +226,7 @@ private slots:
             QStringLiteral("Reference: run_2026_09_01_001 (0:10.000, best lap with footage)"));
         s.reference.reset();
         setMarker(s, QStringLiteral("Start"), 3);
-        QCOMPARE(commitLabel(s), QStringLiteral("Update run"));
+        QCOMPARE(commitLabel(s), QStringLiteral("Update Run"));
         QVERIFY(!canUseAsReference(s));
     }
 

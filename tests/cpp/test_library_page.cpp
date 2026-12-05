@@ -246,7 +246,7 @@ private slots:
         QCOMPARE(cell(s, c, CellLength).text, QStringLiteral("1:05"));
         QCOMPARE(cell(s, c, CellVideo).text, QStringLiteral("3840×2160 · 29.97 fps"));
         QCOMPARE(cell(s, c, CellVideo).tip, QString(QStringLiteral("h264 · 1960 frames")));
-        QCOMPARE(cell(s, c, CellProxy).text, QStringLiteral("None"));
+        QCOMPARE(cell(s, c, CellProxy).text, QString());
         QCOMPARE(cell(s, c, CellFolder).text, QStringLiteral("/footage/2026"));
         QCOMPARE(cell(s, c, CellCourse).text, QString());
         QCOMPARE(cell(s, c, CellStored).text, QString());
@@ -274,7 +274,7 @@ private slots:
         const QString key = library::organise::key(c);
         s.catalog.flags.insert(key, library::organise::Flag::Pick);
         s.catalog.tags[key] = {QStringLiteral("wet")};
-        QCOMPARE(cell(s, c, CellTags).text, QStringLiteral("★ Pick · wet"));
+        QCOMPARE(cell(s, c, CellTags).text, QStringLiteral("Pick · wet"));
         QVERIFY(shows(s, View::of(View::Kind::Picks), c));
         QVERIFY(!shows(s, View::of(View::Kind::Rejected), c));
         QVERIFY(shows(s, View::tag(QStringLiteral("wet")), c));

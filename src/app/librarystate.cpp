@@ -361,7 +361,7 @@ Text tagsText(const State &s, const Clip &clip)
     QStringList parts;
     const auto flag = s.catalog.flags.constFind(key);
     if (flag != s.catalog.flags.cend()) {
-        parts.append(*flag == Flag::Pick ? QStringLiteral("★ Pick") : QStringLiteral("✕ Reject"));
+        parts.append(*flag == Flag::Pick ? QStringLiteral("Pick") : QStringLiteral("Reject"));
     }
     if (const std::set<QString> *tags = s.catalog.tagsOf(key)) {
         for (const QString &t : *tags) {
@@ -521,7 +521,7 @@ Text proxyCell(const State &s, const Clip &clip)
                 "No proxy on the NAS yet. A machine without a battery makes them in the background; "
                 "Proxies here makes this one now.")};
     }
-    return {QStringLiteral("None"), std::nullopt};
+    return {QString(), QStringLiteral("No proxy yet")};
 }
 
 Text courseCell(const State &s, const Clip &clip)
@@ -657,7 +657,11 @@ bool lessThan(const State &s, const Clip &a, const Clip &b, int cell)
     std::partial_ordering order = std::partial_ordering::equivalent;
     switch (cell) {
     case CellClip:
-        order = textOrder(a.name(), b.name());
+        // It shows when the clip was recorded, so it sorts by that.
+        order = a.recorded <=> b.recorded;
+        if (std::is_eq(order)) {
+            order = textOrder(a.name(), b.name());
+        }
         break;
     case CellRecorded:
         order = a.recorded <=> b.recorded;

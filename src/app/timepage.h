@@ -13,6 +13,7 @@
 // It opens over the Library (double-click a clip, or Time it), with a back
 // button to return.
 
+#include "app/page.h"
 #include "app/runner.h"
 #include "app/timestate.h"
 #include "app/timeworker.h"
@@ -20,14 +21,16 @@
 
 #include <QImage>
 #include <QWidget>
+#include <functional>
 #include <memory>
 
+class KBusyIndicatorWidget;
 class KMessageWidget;
+class QAction;
 class QComboBox;
 class QFrame;
 class QGridLayout;
 class QLabel;
-class QProgressBar;
 class QPushButton;
 class QSlider;
 class QStackedWidget;
@@ -49,9 +52,12 @@ public:
     void setFrame(QImage frame);
     [[nodiscard]] const QImage &frame() const { return m_frame; }
     [[nodiscard]] QSize sizeHint() const override { return {640, 360}; }
+    /// The wheel turned over the picture: one frame a notch (ten with Shift).
+    std::function<void(int frames)> wheeled;
 
 protected:
     void paintEvent(QPaintEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
 
 private:
     QImage m_frame;
@@ -59,10 +65,15 @@ private:
 
 } // namespace timepage
 
-class TimePage : public QWidget {
+class TimePage : public QWidget, public Page {
     Q_OBJECT
 
 public:
+    [[nodiscard]] QList<QAction *> toolbarActions() const override;
+    [[nodiscard]] bool canReload() const override;
+    void reloadPage() override;
+    bool findInPage() override;
+
     explicit TimePage(Shared *shared, QWidget *parent = nullptr);
     ~TimePage() override;
     TimePage(const TimePage &) = delete;
@@ -80,12 +91,18 @@ public:
     /// Puts the next marker on this frame.
     void setNextMarker();
     void commitRun();
+    /// The editor's keys (stepping, M, Ctrl+Return), for the window's
+    /// Configure Keyboard Shortcuts.
+    [[nodiscard]] const QList<QAction *> &keyActions() const { return m_keyActions; }
 
 Q_SIGNALS:
-    /// The back button: show the Library again.
+    /// The mouse's back button: show the Library again.
     void back();
     /// A frame arrived and is shown.
     void frameShown(qint64 index);
+
+protected:
+    void mousePressEvent(QMouseEvent *event) override;
 
 private:
     void build();
@@ -110,7 +127,8 @@ private:
     void startAuto(bool everyCourse);
     void autoFinished(const QString &clip, const timepage::AutoOutcome &outcome);
     void useAsReference();
-    void addShortcuts();
+    /// Makes `action`'s keys the window's while the editor shows.
+    void keyAction(QAction *action);
     void say(const QString &text);
 
     Shared *m_shared;
@@ -136,7 +154,9 @@ private:
     QComboBox *m_courses = nullptr;
     QPushButton *m_autoPlace = nullptr;
     QPushButton *m_findCourse = nullptr;
-    QProgressBar *m_busy = nullptr;
+    KBusyIndicatorWidget *m_busy = nullptr;
+    QList<QAction *> m_keyActions;
+    QString m_status;
     QLabel *m_reference = nullptr;
     QPushButton *m_useReference = nullptr;
     QVBoxLayout *m_markers = nullptr;
@@ -146,7 +166,6 @@ private:
     QLabel *m_verdict = nullptr;
     QPushButton *m_commit = nullptr;
     QPushButton *m_discard = nullptr;
-    QLabel *m_status = nullptr;
 };
 
 } // namespace ghostrun::app

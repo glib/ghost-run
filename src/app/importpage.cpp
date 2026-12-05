@@ -1,5 +1,6 @@
 #include "app/importpage.h"
 
+#include "app/appearance.h"
 #include "app/importworker.h"
 #include "app/shared.h"
 #include "ingest/cards.h"
@@ -75,15 +76,6 @@ KMessageWidget::MessageType messageType(Tone tone)
         break;
     }
     return KMessageWidget::Information;
-}
-
-QLabel *heading(const QString &text, QWidget *parent)
-{
-    auto *l = new QLabel(text, parent);
-    QFont f = l->font();
-    f.setBold(true);
-    l->setFont(f);
-    return l;
 }
 
 QString joined(const QString &folder, const QString &relative)
@@ -789,6 +781,26 @@ void ImportPage::syncKeeps()
         it->keep->setEnabled(idle && !m_state.keepAll);
     }
     m_syncing = false;
+}
+
+QList<QAction *> ImportPage::toolbarActions() const
+{
+    return {};
+}
+
+bool ImportPage::canReload() const
+{
+    return false;
+}
+
+void ImportPage::reloadPage()
+{
+    (void)this;
+}
+
+bool ImportPage::findInPage()
+{
+    return false;
 }
 
 } // namespace ghostrun::app

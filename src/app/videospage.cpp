@@ -63,15 +63,6 @@ QLabel *label(const QString &text, QWidget *parent)
     return l;
 }
 
-QLabel *heading(const QString &text, QWidget *parent)
-{
-    auto *l = label(text, parent);
-    QFont f = l->font();
-    f.setBold(true);
-    l->setFont(f);
-    return l;
-}
-
 QToolButton *iconButton(const char *icon, const QString &tip, QWidget *parent)
 {
     auto *b = new QToolButton(parent);
@@ -1712,6 +1703,26 @@ QStringList VideosPage::items() const
         out << QFileInfo(item.path).fileName() + QStringLiteral(": ") + text;
     }
     return out;
+}
+
+QList<QAction *> VideosPage::toolbarActions() const
+{
+    return {};
+}
+
+bool VideosPage::canReload() const
+{
+    return false;
+}
+
+void VideosPage::reloadPage()
+{
+    (void)this;
+}
+
+bool VideosPage::findInPage()
+{
+    return false;
 }
 
 } // namespace ghostrun::app

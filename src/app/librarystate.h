@@ -179,18 +179,20 @@ struct Column {
     const char *title;
     int width;
     int cell;
+    /// Hidden until shown from the header's menu.
+    bool hidden = false;
 };
 inline constexpr std::array<Column, 10> Columns {{
     {"Clip", 300, 0},
-    {"Tags", 200, 9},
-    {"Course", 170, 5},
-    {"Lap", 120, 6},
-    {"Recorded", 175, 1},
+    {"Tags", 180, 9},
+    {"Course", 150, 5},
+    {"Lap", 110, 6},
+    {"Recorded", 175, 1, true},
     {"Length", 70, 2},
     {"Proxy", 90, 4},
     {"Stored", 120, 8},
-    {"Video", 190, 3},
-    {"Folder", 200, 7},
+    {"Video", 190, 3, true},
+    {"Folder", 200, 7, true},
 }};
 /// The cells: what `cell` takes.
 enum Cell : std::uint8_t {

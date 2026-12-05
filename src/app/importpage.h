@@ -14,6 +14,7 @@
 #include "app/importstate.h"
 #include "app/importworker.h"
 #include "app/libraryworker.h"
+#include "app/page.h"
 #include "app/runner.h"
 
 #include <QHash>
@@ -37,10 +38,15 @@ namespace ghostrun::app {
 
 class Shared;
 
-class ImportPage : public QWidget {
+class ImportPage : public QWidget, public Page {
     Q_OBJECT
 
 public:
+    [[nodiscard]] QList<QAction *> toolbarActions() const override;
+    [[nodiscard]] bool canReload() const override;
+    void reloadPage() override;
+    bool findInPage() override;
+
     explicit ImportPage(Shared *shared, QWidget *parent = nullptr);
     ~ImportPage() override;
     ImportPage(const ImportPage &) = delete;

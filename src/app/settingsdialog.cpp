@@ -59,15 +59,6 @@ std::optional<QString> rootsWarningText(
 
 namespace {
 
-QLabel *heading(const QString &text, QWidget *parent)
-{
-    auto *label = new QLabel(text, parent);
-    QFont bold = label->font();
-    bold.setBold(true);
-    label->setFont(bold);
-    return label;
-}
-
 QLabel *help(const QString &text, QWidget *parent)
 {
     auto *label = new QLabel(text, parent);
@@ -246,10 +237,11 @@ QWidget *SettingsDialog::appearancePage()
 {
     auto *page = new QWidget(this);
     auto *layout = column(page);
-    layout->addWidget(
-        help(tr("Text uses the desktop's font (System Settings → Text & Fonts in KDE), at its size or "
-                "bigger. Colours are KDE's Breeze colour schemes."),
-            page));
+    layout->addWidget(help(
+        tr("Text uses the desktop's font (System Settings → Text & Fonts in KDE), at its size or "
+           "bigger. Dark and Light keep the desktop's own colours when it's already dark or light, else use "
+           "Breeze Dark or Breeze Light."),
+        page));
     auto *form = new QFormLayout;
     auto *colours = new QComboBox(page);
     colours->addItems({tr("Dark"), tr("Light"), tr("Follow the desktop")});

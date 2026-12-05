@@ -12,5 +12,5 @@ set_target_properties(ghostrun_app PROPERTIES AUTORCC ON)
 
 add_executable(ghost-run-app main.cpp)
 set_target_properties(ghost-run-app PROPERTIES OUTPUT_NAME ${GHOST_RUN_APP_NAME})
-target_link_libraries(ghost-run-app PRIVATE ghostrun_app KF6::DBusAddons)
+target_link_libraries(ghost-run-app PRIVATE ghostrun_app KF6::DBusAddons KF6::ConfigWidgets)
 install(TARGETS ghost-run-app RUNTIME DESTINATION bin)

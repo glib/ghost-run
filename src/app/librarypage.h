@@ -14,18 +14,21 @@
 
 #include "app/librarystate.h"
 #include "app/libraryworker.h"
+#include "app/page.h"
 
 #include <QAbstractTableModel>
 #include <QPixmap>
 #include <QStyledItemDelegate>
 #include <QTreeView>
 #include <QWidget>
+#include <array>
+#include <functional>
 #include <memory>
 
+class KActionMenu;
 class KMessageWidget;
 class QAction;
 class QCheckBox;
-class QComboBox;
 class QLabel;
 class QMenu;
 class QProgressBar;
@@ -112,12 +115,15 @@ public:
 
     /// The filmstrip tooltip for a row's thumbnail: rich text, or none.
     std::function<std::optional<QString>(int row)> filmstrip;
+    /// What the empty view says.
+    std::function<QString()> placeholder;
     /// Shows the filmstrip again if `row`'s thumbnail is still under the
     /// pointer (it was "Making a filmstrip…").
     void filmstripReady(int row);
 
 protected:
     bool viewportEvent(QEvent *event) override;
+    void paintEvent(QPaintEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
 
@@ -130,7 +136,7 @@ private:
 
 } // namespace librarypage
 
-class LibraryPage : public QWidget {
+class LibraryPage : public QWidget, public Page {
     Q_OBJECT
 
 public:
@@ -152,6 +158,11 @@ public:
     void tick(const QStringList &paths);
     /// Looks for new, changed and removed clips.
     void startScan();
+
+    [[nodiscard]] QList<QAction *> toolbarActions() const override;
+    [[nodiscard]] bool canReload() const override;
+    void reloadPage() override;
+    bool findInPage() override;
 
 protected:
     void showEvent(QShowEvent *event) override;
@@ -187,7 +198,18 @@ private:
     [[nodiscard]] std::optional<QString> filmstripTip(int row);
     void chooseFile();
     void task(const QString &title);
-    void say(const QString &text);
+    /// Says `text` in the status bar, or (`error`) over the pages.
+    void say(const QString &text, bool error = false);
+    /// What the empty table says.
+    [[nodiscard]] QString emptyText() const;
+    void clipMenu(const QPoint &at);
+    void columnsMenu(const QPoint &at);
+    /// The table's columns as last left (KDE's config file for the app).
+    void restoreColumns();
+    void saveColumns();
+    /// Keeps the current row and scroll across a refill.
+    void rememberPlace();
+    void restorePlace();
     void send(librarypage::Command command, const QString &title);
 
     Shared *m_shared;
@@ -219,27 +241,40 @@ private:
     QAction *m_addFirst = nullptr;
     QAction *m_showLocal = nullptr;
     QAction *m_tryAgain = nullptr;
-    QCheckBox *m_tickAll = nullptr;
     QLabel *m_counts = nullptr;
-    QComboBox *m_filter = nullptr;
-    QPushButton *m_proxies = nullptr;
-    QToolButton *m_rescan = nullptr;
-    QWidget *m_tickedBar = nullptr;
+    QCheckBox *m_filter = nullptr;
     QLabel *m_tickedLabel = nullptr;
-    QToolButton *m_organise = nullptr;
-    QPushButton *m_autoPlace = nullptr;
-    QPushButton *m_time = nullptr;
-    QPushButton *m_render = nullptr;
-    QToolButton *m_toResolve = nullptr;
-    QLabel *m_status = nullptr;
+    QString m_status;
+    QWidget *m_busyRow = nullptr;
     QPushButton *m_stop = nullptr;
     QProgressBar *m_progress = nullptr;
-    QPushButton *m_copyHere = nullptr;
-    QPushButton *m_proxiesHere = nullptr;
-    QPushButton *m_removeLocal = nullptr;
+    QAction *m_timeIt = nullptr;
+    QAction *m_autoPlace = nullptr;
+    QAction *m_render = nullptr;
+    KActionMenu *m_toResolve = nullptr;
+    KActionMenu *m_organise = nullptr;
+    QAction *m_pick = nullptr;
+    QAction *m_reject = nullptr;
+    QAction *m_clearFlag = nullptr;
+    QAction *m_copyHere = nullptr;
+    QAction *m_proxiesHere = nullptr;
+    QAction *m_removeLocal = nullptr;
+    QAction *m_proxies = nullptr;
+    QAction *m_openFile = nullptr;
+    QAction *m_openFolder = nullptr;
+    QAction *m_selectAll = nullptr;
+    QAction *m_deselect = nullptr;
+    std::array<QAction *, 2> m_separators {};
     QAction *m_moveCourse = nullptr;
     QAction *m_uncollect = nullptr;
-    QPushButton *m_rename = nullptr;
+    QToolButton *m_rename = nullptr;
+    /// The clip last opened to time, to come back to.
+    QString m_lastTimed;
+    struct Place {
+        QString clip;
+        int scroll = 0;
+    };
+    Place m_place;
     QWidget *m_views = nullptr;
     QTreeWidget *m_viewList = nullptr;
     /// Set while the view list is rebuilt, so its selection isn't taken as a click.

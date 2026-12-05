@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE gui SYSTEM "kpartgui.dtd">
-<!-- Menus and toolbars (KXmlGui). The standard File/Settings/Help entries
-     come from KDE's own ui_standards.rc. -->
-<gui name="ghost-run-next" version="2">
+<!-- Menus and toolbars (KXmlGui). The standard File/Edit/View/Settings/Help
+     entries (Reload, Find, Back…) come from KDE's own ui_standards.rc; the
+     toolbar shows the shown page's actions (`Page::toolbarActions`). -->
+<gui name="ghost-run-next" version="3">
   <MenuBar>
     <Menu name="go">
       <text>&amp;Go</text>
+      <Action name="go_back"/>
+      <Separator/>
       <Action name="go_import"/>
       <Action name="go_library"/>
       <Action name="go_videos"/>
@@ -13,7 +16,13 @@
     </Menu>
     <Menu name="view">
       <text>&amp;View</text>
+      <Action name="view_redisplay"/>
       <Action name="show_jobs"/>
     </Menu>
   </MenuBar>
+  <ToolBar name="mainToolBar" noMerge="1">
+    <text>Main Toolbar</text>
+    <Action name="go_back"/>
+    <ActionList name="page_actions"/>
+  </ToolBar>
 </gui>
