@@ -1,5 +1,6 @@
 #include "app/timepage.h"
 
+#include "app/appearance.h"
 #include "app/dialogs.h"
 #include "app/libraryworker.h"
 #include "app/settingsdialog.h"
@@ -9,6 +10,7 @@
 #include "timer/commit.h"
 #include "timer/file.h"
 
+#include <KBusyIndicatorWidget>
 #include <KColorScheme>
 #include <KMessageWidget>
 #include <QAction>
@@ -22,15 +24,19 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QShortcut>
 #include <QSlider>
+#include <QSplitter>
 #include <QStackedWidget>
+#include <QStyle>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 #include <QWidgetAction>
 #include <algorithm>
 #include <cmath>
@@ -64,18 +70,22 @@ void FrameView::paintEvent(QPaintEvent * /*event*/)
     painter.drawImage(target, m_frame);
 }
 
+void FrameView::wheelEvent(QWheelEvent *event)
+{
+    const int notches = event->angleDelta().y() / 120;
+    if (notches == 0 || !wheeled) {
+        QWidget::wheelEvent(event);
+        return;
+    }
+    // Down (towards you) goes forward, as a video editor's monitor does.
+    const int each = (event->modifiers() & Qt::ShiftModifier) != 0 ? 10 : 1;
+    wheeled(-notches * each);
+    event->accept();
+}
+
 } // namespace timepage
 
 namespace {
-
-QLabel *heading(const QString &text, QWidget *parent)
-{
-    auto *l = new QLabel(text, parent);
-    QFont f = l->font();
-    f.setBold(true);
-    l->setFont(f);
-    return l;
-}
 
 QLabel *wrapping(QWidget *parent)
 {
@@ -98,28 +108,6 @@ void tone(QLabel *label, std::optional<KColorScheme::ForegroundRole> role)
     label->setPalette(p);
 }
 
-/// The keyboard shortcuts, in the keyboard button's menu.
-QWidget *shortcutsTable(QWidget *parent)
-{
-    auto *table = new QWidget(parent);
-    auto *grid = new QGridLayout(table);
-    grid->setHorizontalSpacing(16);
-    const std::array<std::pair<const char *, const char *>, 5> rows {{
-        {QT_TRANSLATE_NOOP("TimePage", "← →"), QT_TRANSLATE_NOOP("TimePage", "One frame")},
-        {QT_TRANSLATE_NOOP("TimePage", "Shift ← →"), QT_TRANSLATE_NOOP("TimePage", "Ten frames")},
-        {QT_TRANSLATE_NOOP("TimePage", "Page Up / Down"), QT_TRANSLATE_NOOP("TimePage", "One second")},
-        {QT_TRANSLATE_NOOP("TimePage", "Home / End"), QT_TRANSLATE_NOOP("TimePage", "First / last frame")},
-        {QT_TRANSLATE_NOOP("TimePage", "M"), QT_TRANSLATE_NOOP("TimePage", "Set the next marker here")},
-    }};
-    int row = 0;
-    for (const auto &[key, what] : rows) {
-        grid->addWidget(heading(TimePage::tr(key), table), row, 0);
-        grid->addWidget(new QLabel(TimePage::tr(what), table), row, 1);
-        ++row;
-    }
-    return table;
-}
-
 } // namespace
 
 TimePage::TimePage(Shared *shared, QWidget *parent)
@@ -127,7 +115,6 @@ TimePage::TimePage(Shared *shared, QWidget *parent)
     , m_shared(shared)
 {
     build();
-    addShortcuts();
     m_decoder = std::make_unique<Decoder>(
         [this](QString path, std::int64_t index, Result<library::frames::Frame> frame) {
             QMetaObject::invokeMethod(
@@ -154,41 +141,20 @@ TimePage::~TimePage()
 
 QString TimePage::status() const
 {
-    return m_status->text();
+    return m_status;
 }
 
 void TimePage::build()
 {
     auto *layout = new QVBoxLayout(this);
-    layout->setSpacing(8);
+    layout->setContentsMargins(0, 0, 0, 0);
 
-    // The header: back, the clip, the keys.
-    auto *header = new QHBoxLayout;
-    auto *backButton = new QToolButton(this);
-    backButton->setIcon(QIcon::fromTheme(QStringLiteral("go-previous")));
-    backButton->setText(tr("Library"));
-    backButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    backButton->setToolTip(tr("Back to the Library"));
-    backButton->setAutoRaise(true);
-    header->addWidget(backButton);
-    auto *title = heading(tr("Time a run"), this);
-    header->addWidget(title);
-    m_subtitle = new QLabel(this);
-    m_subtitle->setForegroundRole(QPalette::PlaceholderText);
-    header->addWidget(m_subtitle, 1);
-    auto *keys = new QToolButton(this);
-    keys->setIcon(QIcon::fromTheme(QStringLiteral("input-keyboard")));
-    keys->setToolTip(tr("Keyboard shortcuts"));
-    keys->setAccessibleName(tr("Keyboard shortcuts"));
-    keys->setAutoRaise(true);
-    keys->setPopupMode(QToolButton::InstantPopup);
-    auto *keysMenu = new QMenu(keys);
-    auto *table = new QWidgetAction(keysMenu);
-    table->setDefaultWidget(shortcutsTable(keysMenu));
-    keysMenu->addAction(table);
-    keys->setMenu(keysMenu);
-    header->addWidget(keys);
-    layout->addLayout(header);
+    // The clip's name over it (Back is the toolbar's, Alt+Left or Escape).
+    m_subtitle = heading(QString(), this);
+    m_subtitle->setContentsMargins(style()->pixelMetric(QStyle::PM_LayoutLeftMargin),
+        style()->pixelMetric(QStyle::PM_LayoutTopMargin), style()->pixelMetric(QStyle::PM_LayoutRightMargin),
+        0);
+    layout->addWidget(m_subtitle);
 
     m_views = new QStackedWidget(this);
     m_empty = new QWidget(m_views);
@@ -196,16 +162,18 @@ void TimePage::build()
         auto *v = new QVBoxLayout(m_empty);
         v->addStretch();
         auto *icon = new QLabel(m_empty);
-        icon->setPixmap(QIcon::fromTheme(QStringLiteral("chronometer")).pixmap(64));
+        icon->setPixmap(QIcon::fromTheme(QStringLiteral("chronometer"))
+                .pixmap(style()->pixelMetric(QStyle::PM_LargeIconSize) * 2));
         icon->setAlignment(Qt::AlignCenter);
         v->addWidget(icon);
         auto *what = heading(tr("No clip open"), m_empty);
         what->setAlignment(Qt::AlignCenter);
         v->addWidget(what);
         auto *how = new QLabel(
-            tr("Go back to the Library and double-click a clip (or tick one and press Time it)."), m_empty);
+            tr("Go back to the Library and double-click a clip (or tick one and press Time It)."), m_empty);
         how->setAlignment(Qt::AlignCenter);
         how->setWordWrap(true);
+        dim(how);
         v->addWidget(how);
         v->addStretch();
     }
@@ -214,14 +182,18 @@ void TimePage::build()
     m_editor = new QWidget(m_views);
     auto *editor = new QHBoxLayout(m_editor);
     editor->setContentsMargins(0, 0, 0, 0);
-    editor->setSpacing(18);
+    auto *split = new QSplitter(Qt::Horizontal, m_editor);
+    split->setChildrenCollapsible(false);
+    editor->addWidget(split);
 
     // The viewer: the frame, a scrub bar and the transport buttons.
-    auto *viewer = new QVBoxLayout;
-    viewer->setSpacing(10);
+    auto *viewerPane = new QWidget(split);
+    auto *viewer = new QVBoxLayout(viewerPane);
     m_picture = new FrameView(m_editor);
     m_picture->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     m_picture->setAccessibleName(tr("Frame"));
+    m_picture->setFocusPolicy(Qt::ClickFocus);
+    m_picture->wheeled = [this](int frames) { go(Step::frames(frames)); };
     viewer->addWidget(m_picture, 1);
     m_frameError = wrapping(m_editor);
     tone(m_frameError, KColorScheme::NegativeText);
@@ -235,7 +207,7 @@ void TimePage::build()
     transport->addStretch();
     m_position = new QLabel(m_editor);
     m_position->setAlignment(Qt::AlignCenter);
-    m_position->setMinimumWidth(m_position->fontMetrics().horizontalAdvance(QLatin1Char('0')) * 30);
+    m_position->setMinimumWidth(m_position->fontMetrics().horizontalAdvance(QLatin1Char('0')) * 18);
     m_position->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     const std::array<std::tuple<const char *, const char *, Step>, 8> steps {{
         {QT_TRANSLATE_NOOP("TimePage", "First"), QT_TRANSLATE_NOOP("TimePage", "First frame (Home)"),
@@ -251,55 +223,77 @@ void TimePage::build()
         {QT_TRANSLATE_NOOP("TimePage", "Last"), QT_TRANSLATE_NOOP("TimePage", "Last frame (End)"),
             Step::last()},
     }};
+    // Each step's action, by name in Configure Keyboard Shortcuts, and its keys.
+    const std::array<const char *, 8> names {"time_first_frame", "time_back_second", "time_back_ten",
+        "time_back_frame", "time_forward_frame", "time_forward_ten", "time_forward_second",
+        "time_last_frame"};
+    const std::array<QList<QKeySequence>, 8> keys {{
+        {QKeySequence(Qt::Key_Home)},
+        {QKeySequence(Qt::Key_PageUp)},
+        {QKeySequence(Qt::SHIFT | Qt::Key_Left)},
+        {QKeySequence(Qt::Key_Left)},
+        {QKeySequence(Qt::Key_Right)},
+        {QKeySequence(Qt::SHIFT | Qt::Key_Right)},
+        {QKeySequence(Qt::Key_PageDown)},
+        {QKeySequence(Qt::Key_End)},
+    }};
     int i = 0;
     for (const auto &[text, tip, step] : steps) {
         if (i == 4) {
             transport->addWidget(m_position);
         }
-        auto *b = new QToolButton(m_editor);
-        b->setText(tr(text));
-        // The ends have icons (their words when the theme has none).
+        auto *a = new QAction(tr(text), m_editor);
+        a->setObjectName(QString::fromLatin1(names.at(static_cast<std::size_t>(i))));
+        a->setToolTip(tr(tip));
+        // The ends and the seconds have icons (their words when the theme has none).
+        const bool seconds = step.kind == Step::Kind::By && step.seconds;
         if (step.kind != Step::Kind::By) {
-            b->setIcon(
+            a->setIcon(
                 QIcon::fromTheme(step.kind == Step::Kind::First ? QStringLiteral("media-skip-backward")
                                                                 : QStringLiteral("media-skip-forward")));
+        } else if (seconds) {
+            a->setIcon(QIcon::fromTheme(
+                step.by < 0 ? QStringLiteral("media-seek-backward") : QStringLiteral("media-seek-forward")));
         }
-        b->setToolTip(tr(tip));
-        b->setAccessibleName(tr(tip));
+        a->setShortcuts(keys.at(static_cast<std::size_t>(i)));
+        connect(a, &QAction::triggered, this, [this, step] { go(step); });
+        keyAction(a);
+        auto *b = new QToolButton(m_editor);
+        b->setDefaultAction(a);
+        b->setToolButtonStyle(
+            step.kind == Step::Kind::By && !seconds ? Qt::ToolButtonTextOnly : Qt::ToolButtonIconOnly);
         b->setAutoRaise(true);
         b->setFocusPolicy(Qt::NoFocus);
-        connect(b, &QToolButton::clicked, this, [this, step] { go(step); });
         transport->addWidget(b);
         ++i;
     }
     transport->addStretch();
     viewer->addLayout(transport);
-    m_setNext = new QPushButton(tr("Set Start here"), m_editor);
-    m_setNext->setDefault(true);
-    m_setNext->setToolTip(tr("Put the next marker on this frame (M)"));
+    m_setNext
+        = new QPushButton(QIcon::fromTheme(QStringLiteral("bookmark-new")), tr("Set Start Here"), m_editor);
     viewer->addWidget(m_setNext, 0, Qt::AlignHCenter);
-    editor->addLayout(viewer, 1);
+    auto *markNext = new QAction(tr("Set Next Marker"), m_editor);
+    markNext->setObjectName(QStringLiteral("time_set_marker"));
+    markNext->setShortcut(QKeySequence(Qt::Key_M));
+    connect(markNext, &QAction::triggered, this, [this] { setNextMarker(); });
+    keyAction(markNext);
+    m_setNext->setToolTip(tr("Put the next marker on this frame (M)"));
 
-    auto *side = new QScrollArea(m_editor);
+    auto *side = new QScrollArea(split);
     side->setWidgetResizable(true);
     side->setFrameShape(QFrame::NoFrame);
-    side->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     side->setWidget(buildSide());
-    side->setFixedWidth(360);
-    editor->addWidget(side);
-    // Narrow windows scroll the editor sideways rather than being kept wide.
-    auto *scroll = new QScrollArea(m_views);
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scroll->setWidget(m_editor);
-    m_views->addWidget(scroll);
+    // As wide as its rows need (they scroll sideways only if the window is
+    // narrower still), with room for the scroll bar.
+    side->setMinimumWidth(
+        side->widget()->minimumSizeHint().width() + style()->pixelMetric(QStyle::PM_ScrollBarExtent));
+    split->addWidget(viewerPane);
+    split->addWidget(side);
+    split->setStretchFactor(0, 1);
+    split->setStretchFactor(1, 0);
+    m_views->addWidget(m_editor);
     layout->addWidget(m_views, 1);
 
-    m_status = wrapping(this);
-    layout->addWidget(m_status);
-
-    connect(backButton, &QToolButton::clicked, this, &TimePage::back);
     connect(m_scale, &QSlider::valueChanged, this, [this](int value) {
         if (!m_following) {
             seek(value);
@@ -312,8 +306,6 @@ QWidget *TimePage::buildSide()
 {
     auto *side = new QWidget;
     auto *v = new QVBoxLayout(side);
-    v->setSpacing(10);
-
     m_banner = new KMessageWidget(side);
     m_banner->setMessageType(KMessageWidget::Information);
     m_banner->setWordWrap(true);
@@ -344,10 +336,7 @@ QWidget *TimePage::buildSide()
         tr("Place the markers by matching this clip's footage with the course's reference run"));
     m_findCourse = new QPushButton(tr("Find the course"), side);
     m_findCourse->setToolTip(tr("Match this clip against every course's reference run and use the best"));
-    m_busy = new QProgressBar(side);
-    m_busy->setRange(0, 0);
-    m_busy->setTextVisible(false);
-    m_busy->setMaximumWidth(48);
+    m_busy = new KBusyIndicatorWidget(side);
     m_busy->hide();
     autoRow->addWidget(m_autoPlace);
     autoRow->addWidget(m_findCourse);
@@ -363,21 +352,30 @@ QWidget *TimePage::buildSide()
 
     v->addWidget(heading(tr("Markers"), side));
     m_markers = new QVBoxLayout;
-    m_markers->setSpacing(2);
+    m_markers->setSpacing(0);
     v->addLayout(m_markers);
 
     v->addWidget(heading(tr("Timing"), side));
     m_timing = new QGridLayout;
-    m_timing->setHorizontalSpacing(14);
-    m_timing->setVerticalSpacing(4);
+    m_timing->setHorizontalSpacing(style()->pixelMetric(QStyle::PM_LayoutHorizontalSpacing) * 2);
     v->addLayout(m_timing);
     m_verdict = wrapping(side);
     v->addWidget(m_verdict);
 
     auto *actions = new QHBoxLayout;
-    m_discard = new QPushButton(tr("Discard changes"), side);
+    m_discard = new QPushButton(tr("Discard Changes"), side);
     m_discard->setToolTip(tr("Forget the markers placed since the run was last committed"));
-    m_commit = new QPushButton(tr("Commit run"), side);
+    m_commit = new QPushButton(QIcon::fromTheme(QStringLiteral("document-save")), tr("Commit Run"), side);
+    m_commit->setToolTip(tr("Save this run to the run database (Ctrl+Return)"));
+    auto *commitKey = new QAction(tr("Commit Run"), m_editor);
+    commitKey->setObjectName(QStringLiteral("time_commit"));
+    commitKey->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Return));
+    connect(commitKey, &QAction::triggered, this, [this] {
+        if (m_commit->isEnabled()) {
+            commitRun();
+        }
+    });
+    keyAction(commitKey);
     actions->addWidget(m_discard);
     actions->addWidget(m_commit, 1);
     v->addLayout(actions);
@@ -411,24 +409,23 @@ QWidget *TimePage::buildSide()
     return side;
 }
 
-void TimePage::addShortcuts()
+void TimePage::keyAction(QAction *action)
 {
-    // Only while the editor is showing (and has the focus): typing elsewhere
-    // is left alone.
-    const auto add = [this](const QKeySequence &keys, auto action) {
-        auto *shortcut = new QShortcut(keys, m_editor);
-        shortcut->setContext(Qt::WidgetWithChildrenShortcut);
-        connect(shortcut, &QShortcut::activated, this, action);
-    };
-    add(QKeySequence(Qt::Key_Left), [this] { go(Step::frames(-1)); });
-    add(QKeySequence(Qt::Key_Right), [this] { go(Step::frames(1)); });
-    add(QKeySequence(Qt::SHIFT | Qt::Key_Left), [this] { go(Step::frames(-10)); });
-    add(QKeySequence(Qt::SHIFT | Qt::Key_Right), [this] { go(Step::frames(10)); });
-    add(QKeySequence(Qt::Key_PageUp), [this] { go(Step::secondsBy(-1)); });
-    add(QKeySequence(Qt::Key_PageDown), [this] { go(Step::secondsBy(1)); });
-    add(QKeySequence(Qt::Key_Home), [this] { go(Step::first()); });
-    add(QKeySequence(Qt::Key_End), [this] { go(Step::last()); });
-    add(QKeySequence(Qt::Key_M), [this] { setNextMarker(); });
+    // The window's while the editor shows, wherever the focus is (the window
+    // lists them in Configure Keyboard Shortcuts); typing in a field keeps its keys.
+    action->setShortcutContext(Qt::WindowShortcut);
+    m_editor->addAction(action);
+    m_keyActions.append(action);
+}
+
+void TimePage::mousePressEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::BackButton) {
+        emit back();
+        event->accept();
+        return;
+    }
+    QWidget::mousePressEvent(event);
 }
 
 void TimePage::changed(int value)
@@ -451,7 +448,8 @@ void TimePage::changed(int value)
 
 void TimePage::say(const QString &text)
 {
-    m_status->setText(text);
+    m_status = text;
+    m_shared->say(text);
 }
 
 void TimePage::openPath(const QString &path)
@@ -589,7 +587,7 @@ void TimePage::openNow(Clip clip)
     say(openedStatus(m_state, draft.has_value()));
     show();
     seek(start);
-    m_setNext->setFocus();
+    m_picture->setFocus();
 }
 
 void TimePage::shown(const QString &path, std::int64_t index, Result<library::frames::Frame> frame)
@@ -706,10 +704,8 @@ void TimePage::showMarkers(const std::optional<timer::Preview> &preview)
     QWidget *side = m_markers->parentWidget();
     for (const QString &name : preview->names) {
         auto *row = new QFrame(side);
-        row->setFrameShape(QFrame::StyledPanel);
         row->setAutoFillBackground(true);
         auto *h = new QHBoxLayout(row);
-        h->setContentsMargins(8, 4, 4, 4);
         auto *texts = new QVBoxLayout;
         texts->setSpacing(0);
         texts->addWidget(heading(name, row));
@@ -721,14 +717,18 @@ void TimePage::showMarkers(const std::optional<timer::Preview> &preview)
         texts->addWidget(subtitle);
         h->addLayout(texts, 1);
         const bool set = m_state.markers.contains(name);
-        auto *put = new QPushButton(tr("Set"), row);
+        auto *put = new QToolButton(row);
+        put->setText(tr("Set"));
+        put->setIcon(QIcon::fromTheme(QStringLiteral("bookmark-new")));
+        put->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        put->setAutoRaise(true);
         put->setToolTip(tr("Put %1 on this frame").arg(name));
         auto *goTo = new QToolButton(row);
-        goTo->setIcon(QIcon::fromTheme(QStringLiteral("find-location")));
+        goTo->setIcon(QIcon::fromTheme(QStringLiteral("go-jump")));
         goTo->setToolTip(tr("Go to %1").arg(name));
         goTo->setAccessibleName(tr("Go to %1").arg(name));
         auto *clear = new QToolButton(row);
-        clear->setIcon(QIcon::fromTheme(QStringLiteral("edit-clear")));
+        clear->setIcon(QIcon::fromTheme(QStringLiteral("edit-delete-remove")));
         clear->setToolTip(tr("Clear %1").arg(name));
         clear->setAccessibleName(tr("Clear %1").arg(name));
         for (QToolButton *b : {goTo, clear}) {
@@ -738,7 +738,7 @@ void TimePage::showMarkers(const std::optional<timer::Preview> &preview)
         h->addWidget(put);
         h->addWidget(goTo);
         h->addWidget(clear);
-        connect(put, &QPushButton::clicked, this, [this, name] { setMarker(name, m_state.position); });
+        connect(put, &QToolButton::clicked, this, [this, name] { setMarker(name, m_state.position); });
         connect(goTo, &QToolButton::clicked, this, [this, name] {
             if (const auto at = m_state.markers.find(name); at != m_state.markers.end()) {
                 seek(at->second);
@@ -795,11 +795,21 @@ void TimePage::showTiming(const std::optional<timer::Preview> &preview)
 void TimePage::markHere()
 {
     // Which marker (if any) sits on this frame.
+    // The row on this frame in the scheme's "active" tint, an auto-placed
+    // one worth checking in its "neutral" one, as the GTK page's were.
+    const KColorScheme scheme(QPalette::Active, KColorScheme::Window);
     for (const auto &[name, row] : m_markerRows) {
         const auto at = m_state.markers.find(name);
         const bool here = at != m_state.markers.end() && at->second == m_state.position;
-        row->setBackgroundRole(here ? QPalette::AlternateBase : QPalette::Window);
-        row->setFrameShadow(here ? QFrame::Sunken : QFrame::Plain);
+        QPalette p = row->palette();
+        if (here) {
+            p.setBrush(QPalette::Window, scheme.background(KColorScheme::ActiveBackground));
+        } else if (markerText(m_state, name).check) {
+            p.setBrush(QPalette::Window, scheme.background(KColorScheme::NeutralBackground));
+        } else {
+            p.setBrush(QPalette::Window, row->parentWidget()->palette().brush(QPalette::Window));
+        }
+        row->setPalette(p);
         row->setAccessibleDescription(here ? tr("On this frame") : QString());
     }
 }
@@ -1027,6 +1037,26 @@ void TimePage::useAsReference()
         say(tr("Not changed: %1").arg(set.error().message));
     }
     show();
+}
+
+QList<QAction *> TimePage::toolbarActions() const
+{
+    return {};
+}
+
+bool TimePage::canReload() const
+{
+    return false;
+}
+
+void TimePage::reloadPage()
+{
+    (void)this;
+}
+
+bool TimePage::findInPage()
+{
+    return false;
 }
 
 } // namespace ghostrun::app

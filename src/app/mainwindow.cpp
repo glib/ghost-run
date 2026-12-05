@@ -5,6 +5,7 @@
 #include "app/integrationsettings.h"
 #include "app/jobsdrawer.h"
 #include "app/librarypage.h"
+#include "app/page.h"
 #include "app/settingsdialog.h"
 #include "app/shared.h"
 #include "app/timepage.h"
@@ -13,6 +14,7 @@
 #include "app/videospage.h"
 
 #include <KActionCollection>
+#include <KMessageBox>
 #include <KMessageWidget>
 #include <KStandardActions>
 #include <QAction>
@@ -25,8 +27,10 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QPointer>
+#include <QProgressBar>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QStatusBar>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -97,6 +101,13 @@ MainWindow::MainWindow(QWidget *parent)
     }
     m_updates = new Updates(m_shared, this);
     contentLayout->addWidget(updateBanner(m_updates, content));
+    // A page's error, over the pages until closed.
+    m_message = new KMessageWidget(content);
+    m_message->setMessageType(KMessageWidget::Error);
+    m_message->setWordWrap(true);
+    m_message->setCloseButtonVisible(true);
+    m_message->hide();
+    contentLayout->addWidget(m_message);
     contentLayout->addWidget(m_stack, 1);
 
     auto *split = new QSplitter(Qt::Horizontal, this);
@@ -118,6 +129,7 @@ MainWindow::MainWindow(QWidget *parent)
     m_libraryNav->addWidget(m_library);
     m_libraryNav->addWidget(m_time);
     connect(m_time, &TimePage::back, this, [this] { m_libraryNav->setCurrentWidget(m_library); });
+    connect(m_libraryNav, &QStackedWidget::currentChanged, this, &MainWindow::pageShown);
     setPage(QStringLiteral("library"), m_libraryNav);
     setLibraryViews(m_library->views());
 
@@ -128,7 +140,7 @@ MainWindow::MainWindow(QWidget *parent)
     setPage(QStringLiteral("runs"), m_tracks);
 
     m_drawer = new JobsDrawer(m_shared, this);
-    m_drawer->setMinimumWidth(360);
+    m_drawer->setMinimumWidth(m_drawer->fontMetrics().averageCharWidth() * 40);
     m_dock = new QDockWidget(tr("Jobs"), this);
     m_dock->setObjectName(QStringLiteral("jobs"));
     m_dock->setWidget(m_drawer);
@@ -136,12 +148,19 @@ MainWindow::MainWindow(QWidget *parent)
     m_dock->setAllowedAreas(Qt::RightDockWidgetArea | Qt::LeftDockWidgetArea);
     addDockWidget(Qt::RightDockWidgetArea, m_dock);
     m_dock->hide();
-    connect(m_dock, &QDockWidget::visibilityChanged, this,
-        [this](bool) { m_jobsButton->setChecked(jobsShown()); });
     connect(m_drawer, &JobsDrawer::wantSettings, this, [this] { openSettings(); });
     connect(m_drawer, &JobsDrawer::activityChanged, this, [this](const QString &text) {
         m_activity->setText(text);
         m_activity->setVisible(!text.isEmpty());
+        m_busy->setVisible(!text.isEmpty());
+    });
+    connect(m_shared, &Shared::said, this, [this](const QString &text, Shared::Tone tone) {
+        if (tone == Shared::Tone::Error) {
+            m_message->setText(text);
+            m_message->animatedShow();
+        } else {
+            statusBar()->showMessage(text, 8000);
+        }
     });
 
     // A clip picked to be timed opens over the Library, a video shown the
@@ -170,8 +189,10 @@ MainWindow::MainWindow(QWidget *parent)
     });
 
     setupActions();
+    setupStatusBar();
     // Our own size from settings.toml, as the Rust app keeps it: not KXmlGui's.
-    setupGUI(Keys | Create, QStringLiteral(":/kxmlgui5/" GHOST_RUN_APP_NAME "/" GHOST_RUN_APP_NAME "ui.rc"));
+    setupGUI(ToolBar | Keys | StatusBar | Create,
+        QStringLiteral(":/kxmlgui5/" GHOST_RUN_APP_NAME "/" GHOST_RUN_APP_NAME "ui.rc"));
     setAutoSaveSettings(QStringLiteral("MainWindow"), false);
     if (const auto &size = m_shared->settings().window) {
         resize(std::max(size->width, 640), std::max(size->height, 480));
@@ -231,9 +252,8 @@ QWidget *MainWindow::sidebar()
             QIcon::fromTheme(QString::fromLatin1(info(i).icon)), tr(info(i).title), m_pages);
         item->setData(Qt::UserRole, Pages[i]);
     }
-    // As tall as its rows: the Library's views go under it.
-    m_pages->setFixedHeight(
-        (m_pages->sizeHintForRow(0) * static_cast<int>(Pages.size())) + (2 * m_pages->frameWidth()));
+    // As tall as its rows (following the text size): the Library's views go under it.
+    m_pages->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     layout->addWidget(m_pages);
     connect(m_pages, &QListWidget::currentRowChanged, this, [this](int row) {
         if (row < 0) {
@@ -241,7 +261,8 @@ QWidget *MainWindow::sidebar()
         }
         m_stack->setCurrentIndex(row);
         m_views->setVisible(Pages.value(row) == QLatin1String("library") && m_viewsSlot != nullptr);
-        setWindowTitle(m_pages->item(row)->text());
+        setCaption(m_pages->item(row)->text());
+        pageShown();
     });
 
     // The Library's views, under a line, while the Library is shown.
@@ -256,28 +277,6 @@ QWidget *MainWindow::sidebar()
     layout->addWidget(m_views, 1);
     layout->addStretch(0);
 
-    // The Jobs row at the foot: the drawer, and a summary of what's running.
-    auto *footLine = new QFrame(side);
-    footLine->setFrameShape(QFrame::HLine);
-    footLine->setFrameShadow(QFrame::Sunken);
-    layout->addWidget(footLine);
-    auto *foot = new QHBoxLayout;
-    m_jobsButton = new QToolButton(side);
-    m_jobsButton->setIcon(QIcon::fromTheme(QStringLiteral("document-export")));
-    m_jobsButton->setText(tr("Jobs"));
-    m_jobsButton->setToolTip(tr("Overlay renders and sends to Resolve, and the Library's and Videos' work"));
-    m_jobsButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    m_jobsButton->setAutoRaise(true);
-    m_jobsButton->setCheckable(true);
-    connect(m_jobsButton, &QToolButton::clicked, this, [this](bool on) { showJobs(on); });
-    foot->addWidget(m_jobsButton);
-    m_activity = new QLabel(side);
-    m_activity->setAccessibleName(tr("Running"));
-    m_activity->setTextFormat(Qt::PlainText);
-    m_activity->hide();
-    dim(m_activity);
-    foot->addWidget(m_activity, 1);
-    layout->addLayout(foot);
     return side;
 }
 
@@ -294,7 +293,8 @@ void MainWindow::setupActions()
         connect(go, &QAction::triggered, this, [this, name] { selectPage(name); });
     }
     QAction *jobs = m_dock->toggleViewAction();
-    jobs->setText(tr("Show Jobs"));
+    jobs->setText(tr("Jobs"));
+    jobs->setToolTip(tr("Overlay renders and sends to Resolve, and the Library's and Videos' work"));
     jobs->setIcon(QIcon::fromTheme(QStringLiteral("document-export")));
     actions->addAction(QStringLiteral("show_jobs"), jobs);
     KActionCollection::setDefaultShortcut(jobs, QKeySequence(Qt::CTRL | Qt::Key_J));
@@ -303,7 +303,109 @@ void MainWindow::setupActions()
     KActionCollection::setDefaultShortcuts(preferences,
         {QKeySequence(Qt::CTRL | Qt::Key_Comma), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Comma)});
     KStandardActions::close(this, &MainWindow::close, actions);
+
+    // The shown page's: Reload, Find and (on the Time page) Back.
+    m_reload = KStandardActions::redisplay(
+        this,
+        [this] {
+            if (Page *page = shownPage(); page != nullptr && page->canReload()) {
+                page->reloadPage();
+            }
+        },
+        actions);
+    m_find = KStandardActions::find(
+        this,
+        [this] {
+            if (Page *page = shownPage()) {
+                page->findInPage();
+            }
+        },
+        actions);
+    m_back = KStandardActions::back(this, [this] { m_libraryNav->setCurrentWidget(m_library); }, actions);
+    m_back->setText(tr("Back to Library"));
+    // The Time page's keys, to change in Configure Keyboard Shortcuts.
+    for (QAction *key : m_time->keyActions()) {
+        actions->addAction(key->objectName(), key);
+        KActionCollection::setDefaultShortcuts(key, key->shortcuts());
+    }
+    auto backKeys = KStandardShortcut::back();
+    backKeys.append(QKeySequence(Qt::Key_Escape));
+    KActionCollection::setDefaultShortcuts(m_back, backKeys);
     KStandardActions::quit(qApp, &QApplication::closeAllWindows, actions);
+}
+
+void MainWindow::setupStatusBar()
+{
+    // What's running, and the Jobs drawer's switch.
+    m_activity = new QLabel(statusBar());
+    m_activity->setAccessibleName(tr("Running"));
+    m_activity->setTextFormat(Qt::PlainText);
+    m_activity->hide();
+    statusBar()->addPermanentWidget(m_activity);
+    m_busy = new QProgressBar(statusBar());
+    m_busy->setRange(0, 0);
+    m_busy->setTextVisible(false);
+    m_busy->setMaximumWidth(m_busy->fontMetrics().averageCharWidth() * 12);
+    m_busy->hide();
+    statusBar()->addPermanentWidget(m_busy);
+    m_jobsButton = new QToolButton(statusBar());
+    m_jobsButton->setDefaultAction(m_dock->toggleViewAction());
+    m_jobsButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_jobsButton->setAutoRaise(true);
+    statusBar()->addPermanentWidget(m_jobsButton);
+}
+
+Page *MainWindow::shownPage() const
+{
+    const QString name = currentPage();
+    if (name == QLatin1String("library")) {
+        return m_libraryNav->currentWidget() == m_time ? static_cast<Page *>(m_time)
+                                                       : static_cast<Page *>(m_library);
+    }
+    if (name == QLatin1String("import")) {
+        return m_inbox;
+    }
+    if (name == QLatin1String("videos")) {
+        return m_videos;
+    }
+    if (name == QLatin1String("runs")) {
+        return m_tracks;
+    }
+    return nullptr;
+}
+
+QString MainWindow::message() const
+{
+    return m_message->isVisible() ? m_message->text() : QString();
+}
+
+void MainWindow::pageShown()
+{
+    // Called while the window is still being put together.
+    if (m_reload == nullptr || m_libraryNav == nullptr || m_tracks == nullptr) {
+        return;
+    }
+    Page *page = shownPage();
+    unplugActionList(QStringLiteral("page_actions"));
+    if (page != nullptr) {
+        plugActionList(QStringLiteral("page_actions"), page->toolbarActions());
+    }
+    m_reload->setEnabled(page != nullptr && page->canReload());
+    m_back->setEnabled(page == m_time);
+    m_back->setVisible(page == m_time);
+}
+
+bool MainWindow::queryClose()
+{
+    const bool running
+        = std::ranges::any_of(m_shared->tasks(), [](const Task &t) { return t.state == TaskState::Running; });
+    if (!running && !m_drawer->busy()) {
+        return true;
+    }
+    return KMessageBox::warningContinueCancel(this, tr("Imports, copies and renders that are running stop."),
+               tr("Quit while work is running?"), KStandardGuiItem::quit(), KStandardGuiItem::cancel(),
+               QString(), KMessageBox::Dangerous)
+        == KMessageBox::Continue;
 }
 
 bool MainWindow::selectPage(const QString &name)
@@ -348,7 +450,6 @@ void MainWindow::setLibraryViews(QWidget *views)
 void MainWindow::showJobs(bool show)
 {
     m_dock->setVisible(show);
-    m_jobsButton->setChecked(show);
 }
 
 bool MainWindow::jobsShown() const

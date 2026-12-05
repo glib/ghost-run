@@ -369,7 +369,7 @@ private slots:
         // Newest first.
         QCOMPARE(table->model()->index(0, 0).data().toString(), QStringLiteral("Tue 24 Nov 2026, 10:05"));
         QCOMPARE(table->model()->index(2, 0).data().toString(), QStringLiteral("Mon 23 Nov 2026, 16:40"));
-        QCOMPARE(table->model()->index(0, 6).data().toString(), QStringLiteral("None"));
+        QCOMPARE(table->model()->index(0, 6).data().toString(), QString());
 
         auto *bar = page.findChild<QLabel *>();
         QVERIFY(bar != nullptr);
@@ -410,19 +410,20 @@ private slots:
         QVERIFY(page.state().selected.contains(QStringLiteral("/footage/2026/GX010152.MP4")));
 
         // Organise → Pick, then the Picks view shows just that clip.
-        QToolButton *organise = nullptr;
-        for (QToolButton *b : page.findChildren<QToolButton *>()) {
-            if (b->text() == QLatin1String("Organise")) {
-                organise = b;
+        QAction *organise = nullptr;
+        for (QAction *a : page.toolbarActions()) {
+            if (a->text() == QLatin1String("Organise")) {
+                organise = a;
             }
         }
         if (organise == nullptr) {
-            QFAIL("no Organise button");
+            QFAIL("no Organise action");
         }
+        QVERIFY(organise->isEnabled());
         organise->menu()->actions().at(0)->trigger();
         QCOMPARE(page.status(), QStringLiteral("Picked 1 clip."));
         QCOMPARE(page.state().catalog.flags.size(), 1);
-        QCOMPARE(table->model()->index(2, 1).data().toString(), QStringLiteral("★ Pick"));
+        QCOMPARE(table->model()->index(2, 1).data().toString(), QStringLiteral("Pick"));
         auto *views = page.views()->findChild<QTreeWidget *>();
         if (views == nullptr) {
             QFAIL("no views panel");
@@ -658,9 +659,9 @@ private slots:
         QVERIFY(time->status().startsWith(QStringLiteral("This clip is run_")));
 
         // Back returns to the Library.
-        auto *backButton = time->findChild<QToolButton *>();
-        QCOMPARE(backButton->toolTip(), QStringLiteral("Back to the Library"));
-        backButton->click();
+        auto *back = window.actionCollection()->action(QStringLiteral("go_back"));
+        QVERIFY(back && back->isEnabled());
+        back->trigger();
         QVERIFY(nav->currentWidget() != time);
         QVERIFY(window.shared()->update([&](library::AppSettings &s) { s.runDatabase.reset(); }).has_value());
     }

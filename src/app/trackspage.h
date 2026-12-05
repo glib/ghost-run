@@ -11,6 +11,7 @@
 // through `dialogs::edit`, which backs the file up first and won't write over
 // changes made elsewhere.
 
+#include "app/page.h"
 #include "base/error.h"
 #include "timer/board.h"
 #include "timer/database.h"
@@ -37,10 +38,15 @@ namespace trackchart {
 class Widget;
 }
 
-class TracksPage : public QWidget {
+class TracksPage : public QWidget, public Page {
     Q_OBJECT
 
 public:
+    [[nodiscard]] QList<QAction *> toolbarActions() const override;
+    [[nodiscard]] bool canReload() const override;
+    void reloadPage() override;
+    bool findInPage() override;
+
     explicit TracksPage(Shared *shared, QWidget *parent = nullptr);
 
     /// Reads the run database (and targets and Strava segments) again.

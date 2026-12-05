@@ -26,6 +26,7 @@
 // for the project open in Resolve and points Resolve at the copies.
 
 #include "app/librarystate.h"
+#include "app/page.h"
 #include "app/resolvebridge.h"
 #include "app/resolveprojects.h"
 #include "app/runner.h"
@@ -55,10 +56,15 @@ namespace ghostrun::app {
 
 class Shared;
 
-class VideosPage : public QWidget {
+class VideosPage : public QWidget, public Page {
     Q_OBJECT
 
 public:
+    [[nodiscard]] QList<QAction *> toolbarActions() const override;
+    [[nodiscard]] bool canReload() const override;
+    void reloadPage() override;
+    bool findInPage() override;
+
     explicit VideosPage(Shared *shared, QWidget *parent = nullptr);
     ~VideosPage() override;
     VideosPage(const VideosPage &) = delete;

@@ -58,8 +58,10 @@ public:
     JobsDrawer(JobsDrawer &&) = delete;
     JobsDrawer &operator=(JobsDrawer &&) = delete;
 
-    /// The short summary for the sidebar's Jobs row ("" when idle).
+    /// The short summary for the status bar ("" when idle).
     [[nodiscard]] QString activity() const;
+    /// Whether overlays are rendering now.
+    [[nodiscard]] bool busy() const { return m_running; }
 
     /// The overlays queued, rendering or rendered.
     [[nodiscard]] const std::vector<renders::Item> &renderItems() const { return m_items; }

@@ -141,8 +141,21 @@ public:
 
     void notify(Change change);
 
+    /// How a page's message reads.
+    enum class Tone : std::uint8_t {
+        /// What happened: the status bar, for a while.
+        Info,
+        /// Something went wrong: a message over the pages until closed.
+        Error,
+    };
+    Q_ENUM(Tone)
+    /// Says `text` from a page, in the window's status bar or (an error)
+    /// over the pages.
+    void say(const QString &text, Tone tone = Tone::Info);
+
 signals:
     void changed(ghostrun::app::Shared::Change change);
+    void said(const QString &text, ghostrun::app::Shared::Tone tone);
 
 private:
     Task *running(const QString &key);

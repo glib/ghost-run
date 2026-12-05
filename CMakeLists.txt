@@ -26,7 +26,7 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Network Svg Widgets Test)
 set(CMAKE_AUTOMOC ON)
 find_package(ECM 6 REQUIRED NO_MODULE)
 list(APPEND CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
-find_package(KF6 6 REQUIRED COMPONENTS ColorScheme CoreAddons DBusAddons WidgetsAddons XmlGui)
+find_package(KF6 6 REQUIRED COMPONENTS ColorScheme ConfigWidgets CoreAddons DBusAddons WidgetsAddons XmlGui)
 find_package(SQLite3 REQUIRED)
 find_package(tomlplusplus 3 REQUIRED CONFIG)
 

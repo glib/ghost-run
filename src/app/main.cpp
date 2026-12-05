@@ -3,22 +3,39 @@
 
 #include <KAboutData>
 #include <KDBusService>
+#include <KStyleManager>
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QIcon>
+#include <QStyle>
+#include <QtLogging>
 
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
+    // Breeze and its icons even where Plasma's platform theme isn't
+    // installed (a distrobox without plasma-integration): Qt would fall back
+    // to Fusion and no icons.
+    KStyleManager::initStyle();
+    if (QIcon::themeName().isEmpty() || QIcon::themeName() == QLatin1String("hicolor")) {
+        QIcon::setThemeName(QStringLiteral("breeze"));
+    }
+    if (qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains(QLatin1String("KDE"))
+        && QApplication::style()->name().compare(QLatin1String("breeze"), Qt::CaseInsensitive) != 0) {
+        qWarning().noquote()
+            << "Not looking like the desktop: install plasma-breeze-qt6 and plasma-integration "
+               "where Ghost Run runs.";
+    }
 
     KAboutData about(QStringLiteral(GHOST_RUN_APP_NAME), QStringLiteral("Ghost Run"), ghostrun::version(),
         QStringLiteral("Import, time and review your race runs, and build videos in DaVinci Resolve."),
-        KAboutLicense::Unknown);
+        KAboutLicense::MIT);
     about.setHomepage(QStringLiteral("https://github.com/glib/ghost-run"));
     about.setBugAddress(QByteArrayLiteral("https://github.com/glib/ghost-run/issues"));
     about.setProgramLogo(QIcon::fromTheme(QStringLiteral("io.github.glib.GhostRun")));
     about.setDesktopFileName(QStringLiteral(GHOST_RUN_DESKTOP_ID));
     KAboutData::setApplicationData(about);
+    QApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("io.github.glib.GhostRun")));
 
     QCommandLineParser parser;
     about.setupCommandLine(&parser);

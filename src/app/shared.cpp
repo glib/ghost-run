@@ -165,4 +165,9 @@ void Shared::notify(Change change)
     emit changed(change);
 }
 
+void Shared::say(const QString &text, Tone tone)
+{
+    emit said(text, tone);
+}
+
 } // namespace ghostrun::app

@@ -3,18 +3,21 @@
 // The window's frame (was crates/app/src/shell.rs, decision 0005's
 // workspaces): a sidebar listing the pages (Inbox, Library, Videos,
 // Tracks), the page shown, the Library's views under the pages while it's
-// shown, and the jobs drawer over the right edge, toggled from the
-// sidebar's Jobs row. Menus and shortcuts are KXmlGui's, so they can be
-// changed in Settings → Configure Keyboard Shortcuts. The pages arrive in
-// steps 10–15 of decision 0010; until then each is a placeholder.
+// shown, the main toolbar with the shown page's actions (`Page`), the status
+// bar with the pages' messages and what's running, and the jobs drawer on
+// the right, toggled from the status bar. Menus, toolbar and shortcuts are
+// KXmlGui's, so they can be changed in Settings → Configure Keyboard
+// Shortcuts and Configure Toolbars.
 
 #include <KXmlGuiWindow>
 #include <QPointer>
 #include <QString>
 #include <QStringList>
 
+class KMessageWidget;
 class QDockWidget;
 class QLabel;
+class QProgressBar;
 class QListWidget;
 class QStackedWidget;
 class QToolButton;
@@ -27,6 +30,7 @@ class VideosPage;
 class JobsDrawer;
 class LibraryPage;
 class TimePage;
+class Page;
 class Shared;
 class Updates;
 
@@ -62,12 +66,23 @@ public:
     /// Opens the Settings dialog (one at a time).
     void openSettings();
 
+    /// The page shown now (the Time page while a clip is timed).
+    [[nodiscard]] Page *shownPage() const;
+    /// The message over the pages (an error a page said), if any.
+    [[nodiscard]] QString message() const;
+
 protected:
     void closeEvent(QCloseEvent *event) override;
+    /// Asks first while an import, a copy or a render is running.
+    bool queryClose() override;
 
 private:
     QWidget *sidebar();
     void setupActions();
+    void setupStatusBar();
+    /// Puts the shown page's actions on the toolbar and sets what Reload,
+    /// Find and Back can do.
+    void pageShown();
 
     Shared *m_shared;
     QListWidget *m_pages = nullptr;
@@ -84,6 +99,11 @@ private:
     QStackedWidget *m_stack = nullptr;
     QToolButton *m_jobsButton = nullptr;
     QLabel *m_activity = nullptr;
+    QProgressBar *m_busy = nullptr;
+    KMessageWidget *m_message = nullptr;
+    QAction *m_reload = nullptr;
+    QAction *m_find = nullptr;
+    QAction *m_back = nullptr;
     QDockWidget *m_dock = nullptr;
     JobsDrawer *m_drawer = nullptr;
     /// Clears itself when the dialog closes.

@@ -47,12 +47,31 @@ QString schemeFor(library::Appearance appearance)
     return {};
 }
 
+bool desktopIsDark()
+{
+    // The desktop's own colours, as they were before any scheme of ours.
+    static const bool dark = QApplication::palette().color(QPalette::Window).lightness() < 128;
+    return dark;
+}
+
+QString schemeFor(library::Appearance appearance, bool desktopDark)
+{
+    // Dark or light like the desktop already is: the desktop's own scheme,
+    // accent and all, not Breeze's.
+    if ((appearance == library::Appearance::Dark && desktopDark)
+        || (appearance == library::Appearance::Light && !desktopDark)) {
+        return {};
+    }
+    return schemeFor(appearance);
+}
+
 void applyColours(library::Appearance appearance)
 {
+    const bool desktopDark = desktopIsDark();
     KColorSchemeManager *manager = KColorSchemeManager::instance();
     // The choice is ours, in settings.toml: not written to KDE's config.
     manager->setAutosaveChanges(false);
-    const QString id = schemeFor(appearance);
+    const QString id = schemeFor(appearance, desktopDark);
     // An invalid index is the desktop's own scheme.
     manager->activateScheme(id.isEmpty() ? QModelIndex() : manager->indexForSchemeId(id));
 }
@@ -74,16 +93,20 @@ std::pair<double, bool> textSettings(const library::AppSettings &settings)
 void applyText(const Shared &shared)
 {
     const auto [scale, contrast] = textSettings(shared.settings());
-    QFont font = desktopFont();
-    // 100% leaves the desktop's own font alone.
-    if (std::abs(scale - 1.0) >= 0.01) {
+    // 100% leaves the desktop's fonts alone: setting the application's font
+    // would drop the menu, toolbar and small fonts Plasma sets, and stop
+    // following changes made in System Settings.
+    static bool scaled = false;
+    if (std::abs(scale - 1.0) >= 0.01 || scaled) {
+        scaled = true;
+        QFont font = desktopFont();
         if (font.pointSizeF() > 0) {
             font.setPointSizeF(font.pointSizeF() * scale);
         } else {
             font.setPixelSize(static_cast<int>(std::lround(font.pixelSize() * scale)));
         }
+        QApplication::setFont(font);
     }
-    QApplication::setFont(font);
     g_highContrast = contrast;
     for (QWidget *w : QApplication::allWidgets()) {
         if (auto *label = qobject_cast<QLabel *>(w);
@@ -102,6 +125,17 @@ void dim(QLabel *label)
 {
     label->setProperty(DimProperty, true);
     showDim(label);
+}
+
+QLabel *heading(const QString &text, QWidget *parent)
+{
+    auto *label = new QLabel(text, parent);
+    label->setTextFormat(Qt::PlainText);
+    label->setWordWrap(true);
+    QFont font = label->font();
+    font.setBold(true);
+    label->setFont(font);
+    return label;
 }
 
 QColor fastest(const QWidget *on)

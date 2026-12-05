@@ -13,14 +13,19 @@
 #include "library/thumbs.h"
 #include "library/videos.h"
 
+#include <KActionMenu>
 #include <KColorScheme>
+#include <KConfigGroup>
 #include <KMessageWidget>
+#include <KSeparator>
+#include <KSharedConfig>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
-#include <QComboBox>
 #include <QCursor>
+#include <QDesktopServices>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -33,11 +38,13 @@
 #include <QPainter>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QStyle>
 #include <QStyledItemDelegate>
 #include <QToolButton>
 #include <QToolTip>
 #include <QTreeWidget>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <algorithm>
 
@@ -52,15 +59,6 @@ namespace {
 
 /// The Library's key in the jobs drawer's task list.
 const QString TaskKey = QStringLiteral("library");
-
-QPushButton *button(const QString &title, const QString &tip, QWidget *parent)
-{
-    auto *b = new QPushButton(title, parent);
-    if (!tip.isEmpty()) {
-        b->setToolTip(tip);
-    }
-    return b;
-}
 
 } // namespace
 
@@ -110,9 +108,27 @@ QVariant ClipModel::data(const QModelIndex &index, int role) const
             static const QPixmap blank = [] {
                 QPixmap p(ThumbSize);
                 p.fill(Qt::transparent);
+                QPainter painter(&p);
+                const int side = ThumbSize.height() * 2 / 3;
+                QIcon::fromTheme(QStringLiteral("video-x-generic"))
+                    .paint(&painter,
+                        QRect((ThumbSize.width() - side) / 2, (ThumbSize.height() - side) / 2, side, side),
+                        Qt::AlignCenter, QIcon::Disabled);
                 return p;
             }();
             return blank;
+        }
+        if (which == CellTags) {
+            const auto flag = m_state.catalog.flags.constFind(library::organise::key(clip));
+            if (flag != m_state.catalog.flags.cend()) {
+                return QIcon::fromTheme(*flag == library::organise::Flag::Pick ? QStringLiteral("flag-green")
+                                                                               : QStringLiteral("flag-red"));
+            }
+        }
+        return {};
+    case Qt::TextAlignmentRole:
+        if (which == CellLength || which == CellLap) {
+            return QVariant::fromValue(Qt::AlignRight | Qt::AlignVCenter);
         }
         return {};
     case FileNameRole:
@@ -213,10 +229,13 @@ void ClipModel::setThumb(const QString &clip, const QString &png)
     if (pixmap.isNull()) {
         return;
     }
-    // Cropped to fill, as the Rust page's thumbnails were.
-    pixmap = pixmap.scaled(ThumbSize, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-    pixmap = pixmap.copy((pixmap.width() - ThumbSize.width()) / 2, (pixmap.height() - ThumbSize.height()) / 2,
-        ThumbSize.width(), ThumbSize.height());
+    // Cropped to fill, as the Rust page's thumbnails were, sharp on HiDPI screens.
+    const qreal ratio = qApp->devicePixelRatio();
+    const QSize size = ThumbSize * ratio;
+    pixmap = pixmap.scaled(size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+    pixmap = pixmap.copy((pixmap.width() - size.width()) / 2, (pixmap.height() - size.height()) / 2,
+        size.width(), size.height());
+    pixmap.setDevicePixelRatio(ratio);
     m_thumbs.insert(clip, pixmap);
     if (const auto row = rowOf(clip)) {
         emit dataChanged(index(*row, 0), index(*row, 0), {Qt::DecorationRole});
@@ -228,6 +247,10 @@ void ClipDelegate::initStyleOption(QStyleOptionViewItem *option, const QModelInd
     QStyledItemDelegate::initStyleOption(option, index);
     if (index.column() == 0) {
         option->decorationSize = ClipModel::ThumbSize;
+    } else {
+        // A flag's icon, at the size of the text beside it.
+        const int side = QApplication::style()->pixelMetric(QStyle::PM_SmallIconSize);
+        option->decorationSize = QSize(side, side);
     }
 }
 
@@ -263,9 +286,12 @@ void ClipDelegate::paint(
     painter->setFont(o.font);
     painter->drawText(QRect(text.left(), top, text.width(), big.height()), Qt::AlignLeft | Qt::AlignVCenter,
         big.elidedText(title, Qt::ElideRight, text.width()));
-    QColor dim = ink;
-    dim.setAlphaF(0.7F);
-    painter->setPen(dim);
+    painter->setPen(selected
+            ? ink
+            : KColorScheme(
+                  group == QPalette::Disabled ? QPalette::Disabled : QPalette::Active, KColorScheme::View)
+                  .foreground(KColorScheme::InactiveText)
+                  .color());
     painter->setFont(small);
     painter->drawText(QRect(text.left(), top + big.height(), text.width(), little.height()),
         Qt::AlignLeft | Qt::AlignVCenter,
@@ -327,6 +353,23 @@ bool ClipTable::viewportEvent(QEvent *event)
         }
     }
     return QTreeView::viewportEvent(event);
+}
+
+void ClipTable::paintEvent(QPaintEvent *event)
+{
+    QTreeView::paintEvent(event);
+    if (model() == nullptr || model()->rowCount() > 0 || !placeholder) {
+        return;
+    }
+    // Nothing to list: say why in the middle of the view, as Dolphin does.
+    QPainter painter(viewport());
+    QFont font = painter.font();
+    font.setPointSizeF(font.pointSizeF() * 1.4);
+    painter.setFont(font);
+    painter.setPen(
+        KColorScheme(QPalette::Active, KColorScheme::View).foreground(KColorScheme::InactiveText).color());
+    painter.drawText(
+        viewport()->rect().adjusted(24, 24, -24, -24), Qt::AlignCenter | Qt::TextWordWrap, placeholder());
 }
 
 void ClipTable::filmstripReady(int row)
@@ -418,14 +461,14 @@ LibraryPage::LibraryPage(Shared *shared, QWidget *parent)
     connect(m_shared, &Shared::changed, this, [this](Change change) { changed(static_cast<int>(change)); });
 
     if (const auto &error = m_shared->loadError()) {
-        say(*error);
+        say(*error, true);
     }
     // The library from last time shows at once; a scan then brings it up to date.
     auto clips = Library::openDefault().and_then([](Library l) { return l.clips(); });
     if (clips) {
         m_state.clips = std::move(*clips);
     } else {
-        say(tr("Library could not be opened: %1").arg(clips.error().message));
+        say(tr("Library could not be opened: %1").arg(clips.error().message), true);
     }
     loadRuns();
     fillViews();
@@ -452,219 +495,217 @@ LibraryPage::~LibraryPage()
 
 QString LibraryPage::status() const
 {
-    return m_status->text();
+    return m_status;
 }
 
 void LibraryPage::build()
 {
     auto *layout = new QVBoxLayout(this);
-    layout->setSpacing(8);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
 
     m_banner = new KMessageWidget(this);
     m_banner->setMessageType(KMessageWidget::Information);
     m_banner->setWordWrap(true);
     m_banner->setCloseButtonVisible(false);
-    m_addFirst = new QAction(QIcon::fromTheme(QStringLiteral("folder-add")), tr("Add folder…"), this);
-    m_showLocal = new QAction(tr("Show them"), this);
-    m_tryAgain = new QAction(QIcon::fromTheme(QStringLiteral("view-refresh")), tr("Try again"), this);
+    m_addFirst = new QAction(QIcon::fromTheme(QStringLiteral("folder-add")), tr("Add Folder…"), this);
+    m_showLocal = new QAction(tr("Show Them"), this);
+    m_tryAgain = new QAction(QIcon::fromTheme(QStringLiteral("view-refresh")), tr("Try Again"), this);
     m_banner->hide();
     layout->addWidget(m_banner);
 
-    auto *toolbar = new QHBoxLayout;
-    m_tickAll = new QCheckBox(this);
-    m_tickAll->setToolTip(tr("Tick every clip shown (Ctrl+A in the table)"));
-    m_tickAll->setAccessibleName(tr("Tick every clip shown"));
-    m_counts = new QLabel(this);
-    m_counts->setWordWrap(true);
-    QFont heading = m_counts->font();
-    heading.setBold(true);
-    m_counts->setFont(heading);
-    m_filter = new QComboBox(this);
-    m_filter->addItems({tr("All clips"), tr("Without a proxy")});
-    m_filter->setAccessibleName(tr("Which clips to show"));
-    m_proxies = button(tr("Make proxies"), {}, this);
-    m_proxies->setDefault(true);
-    auto *openFile = new QToolButton(this);
-    openFile->setIcon(QIcon::fromTheme(QStringLiteral("document-open")));
-    openFile->setToolTip(tr("Time a clip that isn't in your footage folders…"));
-    openFile->setAccessibleName(tr("Open a clip to time"));
-    m_rescan = new QToolButton(this);
-    auto *rescan = new QAction(QIcon::fromTheme(QStringLiteral("view-refresh")), tr("Rescan"), this);
-    rescan->setShortcut(QKeySequence(Qt::Key_F5));
-    rescan->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-    rescan->setToolTip(tr("Rescan: look for new, changed and removed clips (F5)"));
-    addAction(rescan);
-    m_rescan->setDefaultAction(rescan);
-    toolbar->addWidget(m_tickAll);
-    toolbar->addWidget(m_counts, 1);
-    toolbar->addWidget(m_filter);
-    toolbar->addWidget(m_proxies);
-    toolbar->addWidget(m_rescan);
-    toolbar->addWidget(openFile);
-    layout->addLayout(toolbar);
+    // The toolbar's actions (`toolbarActions`), the table's menu and keys.
+    const auto action = [this](const char *icon, const QString &text, const QString &tip) {
+        auto *a = new QAction(QIcon::fromTheme(QString::fromLatin1(icon)), text, this);
+        a->setToolTip(tip);
+        return a;
+    };
+    m_timeIt = action("chronometer", tr("Time It"), tr("Place the markers on the ticked clip (Enter)"));
+    m_autoPlace = action("tools-wizard", tr("Auto-place"),
+        tr("Find each ticked clip's course and place its markers from that course's reference run, as drafts "
+           "to check and commit"));
+    m_render = action("media-record", tr("Render Overlays"), {});
+    m_toResolve = new KActionMenu(QIcon::fromTheme(QStringLiteral("document-send")), tr("Resolve"), this);
+    m_toResolve->setPopupMode(QToolButton::InstantPopup);
+    auto *resolveTimeline = m_toResolve->menu()->addAction(tr("Add to Open Timeline"), this,
+        [this] { m_shared->sendToResolve(ResolveTarget::Timeline, tickedRuns(m_state)); });
+    resolveTimeline->setToolTip(
+        tr("Put each overlay on the track above its clip in Resolve's current timeline, adding clips "
+           "that aren't there yet at its end"));
+    auto *resolveProject = m_toResolve->menu()->addAction(tr("New Resolve Project…"), this,
+        [this] { m_shared->sendToResolve(ResolveTarget::NewProject, tickedRuns(m_state)); });
+    resolveProject->setToolTip(
+        tr("Start a Resolve project with these runs back to back (clips on V1, overlays on V2), kept on "
+           "the Videos page"));
+    m_toResolve->menu()->setToolTipsVisible(true);
 
-    // What can be done with the ticked clips, shown while any are ticked;
-    // the buttons wrap onto a second line when the window is narrow.
-    auto *bar = new QFrame(this);
-    bar->setFrameShape(QFrame::StyledPanel);
-    m_tickedBar = bar;
-    auto *flow = new FlowLayout(bar);
-    flow->setContentsMargins(8, 6, 8, 6);
-    m_tickedLabel = new QLabel(bar);
-    m_organise = new QToolButton(bar);
-    m_organise->setText(tr("Organise"));
+    m_organise = new KActionMenu(QIcon::fromTheme(QStringLiteral("tag")), tr("Organise"), this);
     m_organise->setToolTip(tr("Flag, tag or collect the ticked clips"));
     m_organise->setPopupMode(QToolButton::InstantPopup);
-    m_organise->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    auto *organise = new QMenu(m_organise);
+    QMenu *organise = m_organise->menu();
     organise->setToolTipsVisible(true);
-    organise->addAction(tr("Pick"), this, [this] { this->organise(library::organise::Flag::Pick); })
-        ->setToolTip(tr("Flag the ticked clips as picks"));
-    organise->addAction(tr("Reject"), this, [this] { this->organise(library::organise::Flag::Reject); })
-        ->setToolTip(tr("Flag the ticked clips as rejects"));
-    organise->addAction(tr("Clear flag"), this, [this] { this->organise(std::nullopt); });
+    m_pick = organise->addAction(QIcon::fromTheme(QStringLiteral("flag-green")), tr("Pick"), this,
+        [this] { this->organise(library::organise::Flag::Pick); });
+    m_pick->setToolTip(tr("Flag the ticked clips as picks (P)"));
+    m_reject = organise->addAction(QIcon::fromTheme(QStringLiteral("flag-red")), tr("Reject"), this,
+        [this] { this->organise(library::organise::Flag::Reject); });
+    m_reject->setToolTip(tr("Flag the ticked clips as rejects (X)"));
+    m_clearFlag = organise->addAction(tr("Clear Flag"), this, [this] { this->organise(std::nullopt); });
     organise->addSeparator();
-    organise->addAction(tr("Tags…"), this, [this] { organiseTags(); })
+    organise
+        ->addAction(QIcon::fromTheme(QStringLiteral("tag")), tr("Tags…"), this, [this] { organiseTags(); })
         ->setToolTip(tr("Add or remove the ticked clips' tags"));
-    organise->addAction(tr("Add to collection…"), this, [this] { organiseCollection(); })
+    organise
+        ->addAction(QIcon::fromTheme(QStringLiteral("folder-new")), tr("Add to Collection…"), this,
+            [this] { organiseCollection(); })
         ->setToolTip(tr("Put the ticked clips in a collection"));
-    organise->addAction(tr("Add to video…"), this, [this] { addToVideo(); })
+    organise
+        ->addAction(QIcon::fromTheme(QStringLiteral("video-x-generic")), tr("Add to Video…"), this,
+            [this] { addToVideo(); })
         ->setToolTip(tr("Put the ticked clips in a video, to build in Resolve"));
-    organise->addAction(tr("Feature attempt…"), this, [this] { organiseFeature(); })
+    organise->addAction(tr("Feature Attempt…"), this, [this] { organiseFeature(); })
         ->setToolTip(tr("Mark the ticked clips as attempts at a feature, landed or crashed"));
-    m_uncollect = organise->addAction(tr("Remove from this collection"), this, [this] { uncollect(); });
+    m_uncollect = organise->addAction(tr("Remove from This Collection"), this, [this] { uncollect(); });
     organise->addSeparator();
-    m_moveCourse = organise->addAction(tr("Move runs to course…"), this, [this] { moveTicked(); });
+    m_moveCourse = organise->addAction(tr("Move Runs to Course…"), this, [this] { moveTicked(); });
     m_moveCourse->setToolTip(tr("Move the ticked clips' runs to another course"));
-    m_organise->setMenu(organise);
-    m_autoPlace = button(tr("Auto-place"),
-        tr("Find each ticked clip's course and place its markers from that course's reference run, as drafts "
-           "to "
-           "check and commit"),
-        bar);
-    m_time = button(tr("Time it"), tr("Place the markers on the ticked clip (or double-click a clip)"), bar);
-    m_render = button(tr("Render overlays"), {}, bar);
-    m_toResolve = new QToolButton(bar);
-    m_toResolve->setText(tr("Resolve"));
-    m_toResolve->setAccessibleName(tr("Send to Resolve"));
-    m_toResolve->setPopupMode(QToolButton::InstantPopup);
-    m_toResolve->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    auto *resolve = new QMenu(m_toResolve);
-    resolve->setToolTipsVisible(true);
-    resolve
-        ->addAction(tr("Add to open timeline"), this,
-            [this] { m_shared->sendToResolve(ResolveTarget::Timeline, tickedRuns(m_state)); })
-        ->setToolTip(
-            tr("Put each overlay on the track above its clip in Resolve's current timeline, adding clips "
-               "that aren't there yet at its end"));
-    resolve
-        ->addAction(tr("New video in Resolve…"), this,
-            [this] { m_shared->sendToResolve(ResolveTarget::NewProject, tickedRuns(m_state)); })
-        ->setToolTip(
-            tr("Start a Resolve project with these runs back to back (clips on V1, overlays on V2), kept on "
-               "the Videos page"));
-    m_toResolve->setMenu(resolve);
-    auto *untick = new QToolButton(bar);
-    untick->setIcon(QIcon::fromTheme(QStringLiteral("edit-clear")));
-    untick->setToolTip(tr("Untick all"));
-    untick->setAccessibleName(tr("Untick all"));
-    untick->setAutoRaise(true);
-    m_copyHere = button(tr("Copy here"),
-        tr("Copy the ticked clips from the NAS to this computer to edit, with proxies"), bar);
-    m_proxiesHere = button(tr("Proxies here"),
+
+    m_copyHere = action("download", tr("Copy Here"),
+        tr("Copy the ticked clips from the NAS to this computer to edit, with proxies"));
+    m_proxiesHere = action("download-later", tr("Proxies Here"),
         tr("Bring only the ticked clips' proxies from the NAS, to edit on them without the originals "
-           "(Resolve plays "
-           "the proxies; render on a machine with the originals)"),
-        bar);
-    m_removeLocal = button(tr("Remove local copy"),
+           "(Resolve "
+           "plays the proxies; render on a machine with the originals)"));
+    m_removeLocal = action("edit-delete-remove", tr("Remove Local Copy"),
         tr("Remove the ticked clips' local copies and proxies here; the originals and the NAS's proxies stay "
-           "on the "
-           "NAS"),
-        bar);
-    for (QWidget *w : std::initializer_list<QWidget *> {m_tickedLabel, m_organise, m_autoPlace, m_time,
-             m_render, m_toResolve, m_copyHere, m_proxiesHere, m_removeLocal, untick}) {
-        flow->addWidget(w);
+           "on the NAS"));
+    m_proxies = action("run-build", tr("Make Proxies"), {});
+    m_openFile = action(
+        "document-open", tr("Open Clip to Time…"), tr("Time a clip that isn't in your footage folders"));
+    m_openFile->setShortcut(QKeySequence::Open);
+    m_openFile->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    addAction(m_openFile);
+    m_openFolder = action("document-open-folder", tr("Open Containing Folder"), {});
+    m_selectAll = action("edit-select-all", tr("Select All"), {});
+    m_deselect = action("edit-select-none", tr("Deselect"), {});
+    m_separators = {new QAction(this), new QAction(this)};
+    for (QAction *s : m_separators) {
+        s->setSeparator(true);
     }
-    bar->hide();
-    layout->addWidget(bar);
+
+    // What's shown and what's ticked, over the table.
+    auto *line = new QHBoxLayout;
+    line->setContentsMargins(style()->pixelMetric(QStyle::PM_LayoutLeftMargin),
+        style()->pixelMetric(QStyle::PM_LayoutTopMargin) / 2,
+        style()->pixelMetric(QStyle::PM_LayoutRightMargin),
+        style()->pixelMetric(QStyle::PM_LayoutBottomMargin) / 2);
+    m_counts = new QLabel(this);
+    m_counts->setTextFormat(Qt::PlainText);
+    dim(m_counts);
+    m_tickedLabel = new QLabel(this);
+    m_tickedLabel->setTextFormat(Qt::PlainText);
+    m_filter = new QCheckBox(tr("Only without a proxy"), this);
+    m_filter->setAccessibleName(tr("Show only clips without a proxy"));
+    line->addWidget(m_counts);
+    line->addWidget(m_tickedLabel, 1);
+    line->addWidget(m_filter);
+    layout->addLayout(line);
+    layout->addWidget(new KSeparator(this));
 
     m_model = new ClipModel(m_state, this);
     m_table = new ClipTable(this);
     m_table->setModel(m_model);
+    m_table->setFrameShape(QFrame::NoFrame);
     m_table->setRootIsDecorated(false);
     m_table->setUniformRowHeights(true);
     m_table->setAllColumnsShowFocus(true);
+    m_table->setAlternatingRowColors(true);
     m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSortingEnabled(true);
     m_table->setAccessibleName(tr("Clips"));
     m_table->setItemDelegate(new ClipDelegate(m_table));
     m_table->setIconSize(ClipModel::ThumbSize);
+    m_table->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_table->placeholder = [this] { return emptyText(); };
     for (std::size_t i = 0; i < Columns.size(); ++i) {
         m_table->setColumnWidth(static_cast<int>(i), Columns.at(i).width);
     }
-    m_table->header()->setStretchLastSection(false);
-    m_table->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    for (int i = 1; i < static_cast<int>(Columns.size()); ++i) {
-        m_table->header()->setSectionResizeMode(i, QHeaderView::Interactive);
-    }
+    QHeaderView *header = m_table->header();
+    header->setStretchLastSection(false);
+    header->setSectionResizeMode(QHeaderView::Interactive);
+    header->setSectionResizeMode(0, QHeaderView::Stretch);
+    header->setContextMenuPolicy(Qt::CustomContextMenu);
     // Newest first, as the Library lists them.
-    m_table->sortByColumn(4, Qt::DescendingOrder);
+    m_table->sortByColumn(CellClip, Qt::DescendingOrder);
+    restoreColumns();
     layout->addWidget(m_table, 1);
 
-    auto *footer = new QHBoxLayout;
-    m_status = new QLabel(this);
-    m_status->setWordWrap(true);
-    m_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_stop = button(tr("Stop"), {}, this);
-    m_stop->hide();
-    footer->addWidget(m_status, 1);
-    footer->addWidget(m_stop);
-    layout->addLayout(footer);
-    m_progress = new QProgressBar(this);
+    // A long job's progress and Stop, while one runs.
+    m_busyRow = new QWidget(this);
+    auto *busy = new QHBoxLayout(m_busyRow);
+    m_progress = new QProgressBar(m_busyRow);
     m_progress->setTextVisible(false);
-    m_progress->setMaximumHeight(8);
-    m_progress->hide();
-    layout->addWidget(m_progress);
+    m_stop = new QPushButton(QIcon::fromTheme(QStringLiteral("process-stop")), tr("Stop"), m_busyRow);
+    busy->addWidget(m_progress, 1);
+    busy->addWidget(m_stop);
+    m_busyRow->hide();
+    layout->addWidget(m_busyRow);
 
     m_views = buildViews();
 
+    // Keys in the table: P and X flag, Ctrl+Shift+A unticks.
+    const auto key = [this](QAction *a, const QKeySequence &keys) {
+        a->setShortcut(keys);
+        a->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        m_table->addAction(a);
+    };
+    key(m_pick, QKeySequence(Qt::Key_P));
+    key(m_reject, QKeySequence(Qt::Key_X));
+    key(m_selectAll, QKeySequence::SelectAll);
+    key(m_deselect, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_A));
+
     connect(m_table->selectionModel(), &QItemSelectionModel::selectionChanged, this,
         [this] { selectionChanged(); });
-    connect(m_model, &QAbstractItemModel::modelReset, this, [this] { syncSelection(); });
-    connect(m_table, &QAbstractItemView::activated, this,
-        [this](const QModelIndex &index) { m_shared->timeClip(m_model->clipAt(index.row()).path); });
-    connect(m_tickAll, &QCheckBox::clicked, this, [this](bool on) {
-        if (m_syncing) {
-            return;
-        }
-        if (on) {
-            m_table->selectAll();
-        } else {
-            m_table->clearSelection();
-        }
+    connect(m_model, &QAbstractItemModel::modelAboutToBeReset, this, [this] { rememberPlace(); });
+    connect(m_model, &QAbstractItemModel::modelReset, this, [this] {
+        syncSelection();
+        restorePlace();
     });
-    connect(rescan, &QAction::triggered, this, [this] { startScan(); });
-    connect(m_proxies, &QPushButton::clicked, this, [this] { confirmProxies(); });
-    connect(
-        m_autoPlace, &QPushButton::clicked, this, [this] { startAuto(m_state.selected.values(), false); });
-    connect(m_time, &QPushButton::clicked, this, [this] {
+    connect(m_table, &QAbstractItemView::activated, this, [this](const QModelIndex &index) {
+        m_lastTimed = m_model->clipAt(index.row()).path;
+        m_shared->timeClip(m_lastTimed);
+    });
+    connect(m_table, &QWidget::customContextMenuRequested, this, &LibraryPage::clipMenu);
+    connect(header, &QWidget::customContextMenuRequested, this, &LibraryPage::columnsMenu);
+    connect(header, &QHeaderView::sectionResized, this, [this] { saveColumns(); });
+    connect(m_selectAll, &QAction::triggered, m_table, &QTreeView::selectAll);
+    connect(m_deselect, &QAction::triggered, m_table, &QTreeView::clearSelection);
+    connect(m_proxies, &QAction::triggered, this, [this] { confirmProxies(); });
+    connect(m_autoPlace, &QAction::triggered, this, [this] { startAuto(m_state.selected.values(), false); });
+    connect(m_timeIt, &QAction::triggered, this, [this] {
         if (m_state.selected.size() == 1) {
-            m_shared->timeClip(*m_state.selected.cbegin());
+            m_lastTimed = *m_state.selected.cbegin();
+            m_shared->timeClip(m_lastTimed);
         }
     });
-    connect(openFile, &QToolButton::clicked, this, [this] { chooseFile(); });
-    connect(m_render, &QPushButton::clicked, this, [this] { m_shared->renderRuns(tickedRuns(m_state)); });
-    connect(untick, &QToolButton::clicked, this, [this] { m_table->clearSelection(); });
-    connect(m_copyHere, &QPushButton::clicked, this, [this] { startCopies(Copies::Hydrate); });
-    connect(m_proxiesHere, &QPushButton::clicked, this, [this] { startCopies(Copies::ProxiesHere); });
-    connect(m_removeLocal, &QPushButton::clicked, this, [this] { confirmDehydrate(); });
+    connect(m_openFile, &QAction::triggered, this, [this] { chooseFile(); });
+    connect(m_openFolder, &QAction::triggered, this, [this] {
+        if (m_state.selected.size() == 1) {
+            QDesktopServices::openUrl(
+                QUrl::fromLocalFile(QFileInfo(*m_state.selected.cbegin()).absolutePath()));
+        }
+    });
+    connect(m_render, &QAction::triggered, this, [this] { m_shared->renderRuns(tickedRuns(m_state)); });
+    connect(m_copyHere, &QAction::triggered, this, [this] { startCopies(Copies::Hydrate); });
+    connect(m_proxiesHere, &QAction::triggered, this, [this] { startCopies(Copies::ProxiesHere); });
+    connect(m_removeLocal, &QAction::triggered, this, [this] { confirmDehydrate(); });
     connect(m_stop, &QPushButton::clicked, this, [this] {
         m_cancel.request();
         say(tr("Stopping…"));
     });
-    connect(m_filter, &QComboBox::currentIndexChanged, this, [this](int i) {
-        m_state.onlyMissing = i == 1;
+    connect(m_filter, &QCheckBox::toggled, this, [this](bool on) {
+        m_state.onlyMissing = on;
         refill();
     });
     connect(m_addFirst, &QAction::triggered, this, [this] { SettingsDialog::addFolder(m_shared, this); });
@@ -675,17 +716,143 @@ void LibraryPage::build()
     });
 }
 
+QList<QAction *> LibraryPage::toolbarActions() const
+{
+    // The NAS's actions hide (`refreshControls`) when no clip is on the NAS.
+    return {m_timeIt, m_autoPlace, m_render, m_toResolve, m_organise, m_separators[0], m_copyHere,
+        m_proxiesHere, m_removeLocal, m_separators[1], m_proxies, m_openFile};
+}
+
+bool LibraryPage::canReload() const
+{
+    return !m_state.busy && !m_state.scanned.isEmpty();
+}
+
+void LibraryPage::reloadPage()
+{
+    startScan();
+}
+
+bool LibraryPage::findInPage()
+{
+    return false;
+}
+
+QString LibraryPage::emptyText() const
+{
+    if (m_state.scanned.isEmpty()) {
+        return tr("No footage folders yet");
+    }
+    if (m_state.busy && m_state.clips.empty()) {
+        return tr("Looking for clips…");
+    }
+    return m_state.clips.empty() ? tr("No clips in your footage folders") : tr("No clips here");
+}
+
+void LibraryPage::clipMenu(const QPoint &at)
+{
+    const QModelIndex index = m_table->indexAt(at);
+    if (index.isValid() && !m_table->selectionModel()->isRowSelected(index.row(), {})) {
+        m_table->selectionModel()->select(index,
+            QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows | QItemSelectionModel::Current);
+    }
+    QMenu menu(this);
+    menu.setToolTipsVisible(true);
+    if (!m_state.selected.isEmpty()) {
+        menu.addAction(m_timeIt);
+        menu.addAction(m_autoPlace);
+        menu.addAction(m_render);
+        menu.addMenu(m_toResolve->menu())->setText(m_toResolve->text());
+        menu.addSeparator();
+        menu.addActions(m_organise->menu()->actions());
+        menu.addSeparator();
+        if (m_copyHere->isVisible()) {
+            menu.addAction(m_copyHere);
+            menu.addAction(m_proxiesHere);
+            menu.addAction(m_removeLocal);
+        }
+        menu.addAction(m_proxies);
+        menu.addAction(m_openFolder);
+        menu.addSeparator();
+    }
+    menu.addAction(m_selectAll);
+    menu.addAction(m_deselect);
+    menu.exec(m_table->viewport()->mapToGlobal(at));
+}
+
+void LibraryPage::columnsMenu(const QPoint &at)
+{
+    QMenu menu(this);
+    for (std::size_t i = 1; i < Columns.size(); ++i) {
+        const int column = static_cast<int>(i);
+        QAction *a = menu.addAction(tr(Columns.at(i).title));
+        a->setCheckable(true);
+        a->setChecked(!m_table->isColumnHidden(column));
+        connect(a, &QAction::toggled, this, [this, column](bool on) {
+            m_table->setColumnHidden(column, !on);
+            saveColumns();
+        });
+    }
+    menu.exec(m_table->header()->mapToGlobal(at));
+}
+
+void LibraryPage::restoreColumns()
+{
+    const KConfigGroup group = KSharedConfig::openConfig()->group(QStringLiteral("Library"));
+    const QByteArray saved = group.readEntry("Columns", QByteArray());
+    if (saved.isEmpty() || !m_table->header()->restoreState(saved)) {
+        // Folder, Video and Recorded (the Clip column says when) start hidden.
+        for (std::size_t i = 0; i < Columns.size(); ++i) {
+            m_table->setColumnHidden(static_cast<int>(i), Columns.at(i).hidden);
+        }
+    }
+    m_table->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+}
+
+void LibraryPage::saveColumns()
+{
+    KConfigGroup group = KSharedConfig::openConfig()->group(QStringLiteral("Library"));
+    group.writeEntry("Columns", m_table->header()->saveState());
+}
+
+void LibraryPage::rememberPlace()
+{
+    const QModelIndex current = m_table->currentIndex();
+    m_place.clip = current.isValid() ? m_model->clipAt(current.row()).path : QString();
+    m_place.scroll = m_table->verticalScrollBar()->value();
+}
+
+void LibraryPage::restorePlace()
+{
+    const QString clip = !m_lastTimed.isEmpty() ? m_lastTimed : m_place.clip;
+    if (const auto row = clip.isEmpty() ? std::nullopt : m_model->rowOf(clip)) {
+        m_table->selectionModel()->setCurrentIndex(m_model->index(*row, 0), QItemSelectionModel::NoUpdate);
+    }
+    m_table->verticalScrollBar()->setValue(m_place.scroll);
+}
+
 QWidget *LibraryPage::buildViews()
 {
     auto *panel = new QWidget;
     auto *layout = new QVBoxLayout(panel);
     layout->setContentsMargins(0, 0, 0, 0);
-    auto *title = new QLabel(tr("Show"), panel);
-    QFont bold = title->font();
-    bold.setBold(true);
-    title->setFont(bold);
-    title->setContentsMargins(6, 0, 0, 0);
-    layout->addWidget(title);
+    auto *head = new QHBoxLayout;
+    head->setContentsMargins(style()->pixelMetric(QStyle::PM_LayoutLeftMargin), 0, 0, 0);
+    auto *title = heading(tr("Show"), panel);
+    auto *add = new QToolButton(panel);
+    add->setIcon(QIcon::fromTheme(QStringLiteral("list-add")));
+    add->setToolTip(tr("New course…"));
+    add->setAccessibleName(tr("New course"));
+    add->setAutoRaise(true);
+    m_rename = new QToolButton(panel);
+    m_rename->setIcon(QIcon::fromTheme(QStringLiteral("edit-rename")));
+    m_rename->setToolTip(tr("Rename the selected course, ride, collection or feature (F2)"));
+    m_rename->setAccessibleName(tr("Rename"));
+    m_rename->setAutoRaise(true);
+    head->addWidget(title, 1);
+    head->addWidget(add);
+    head->addWidget(m_rename);
+    layout->addLayout(head);
     m_viewList = new QTreeWidget(panel);
     m_viewList->setColumnCount(2);
     m_viewList->setHeaderHidden(true);
@@ -697,14 +864,27 @@ QWidget *LibraryPage::buildViews()
     m_viewList->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_viewList->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     layout->addWidget(m_viewList, 1);
-    auto *buttons = new QHBoxLayout;
-    auto *add = button(tr("New…"), tr("Add a course"), panel);
-    m_rename = button(tr("Rename…"), tr("Rename the selected course, ride, collection or feature"), panel);
-    buttons->addWidget(add);
-    buttons->addWidget(m_rename);
-    layout->addLayout(buttons);
-    connect(add, &QPushButton::clicked, this, [this] { newCourse(); });
-    connect(m_rename, &QPushButton::clicked, this, [this] { renameSelected(); });
+    auto *renameKey = new QAction(m_viewList);
+    renameKey->setShortcut(QKeySequence(Qt::Key_F2));
+    renameKey->setShortcutContext(Qt::WidgetShortcut);
+    m_viewList->addAction(renameKey);
+    m_viewList->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_viewList, &QWidget::customContextMenuRequested, this, [this](const QPoint &at) {
+        QMenu menu(this);
+        menu.addAction(
+            QIcon::fromTheme(QStringLiteral("list-add")), tr("New Course…"), this, [this] { newCourse(); });
+        QAction *rename = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-rename")), tr("Rename…"), this,
+            [this] { renameSelected(); });
+        rename->setEnabled(m_rename->isEnabled());
+        menu.exec(m_viewList->viewport()->mapToGlobal(at));
+    });
+    connect(add, &QToolButton::clicked, this, [this] { newCourse(); });
+    connect(m_rename, &QToolButton::clicked, this, [this] { renameSelected(); });
+    connect(renameKey, &QAction::triggered, this, [this] {
+        if (m_rename->isEnabled()) {
+            renameSelected();
+        }
+    });
     connect(m_viewList, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item) {
         if (m_filling || item == nullptr) {
             return;
@@ -735,9 +915,10 @@ void LibraryPage::tick(const QStringList &paths)
     refill();
 }
 
-void LibraryPage::say(const QString &text)
+void LibraryPage::say(const QString &text, bool error)
 {
-    m_status->setText(text);
+    m_status = text;
+    m_shared->say(text, error ? Shared::Tone::Error : Shared::Tone::Info);
 }
 
 void LibraryPage::showEvent(QShowEvent *event)
@@ -943,16 +1124,19 @@ void LibraryPage::refreshControls()
     for (QAction *a : m_banner->actions()) {
         m_banner->removeAction(a);
     }
+    m_banner->setMessageType(KMessageWidget::Warning);
     if (noFolders) {
         m_banner->setText(
             tr("Add the folders your footage is in. Ghost Run lists every clip in them and keeps the "
                "list up to date."));
+        m_banner->setMessageType(KMessageWidget::Information);
         m_banner->addAction(m_addFirst);
     } else if (s.catalogOffline) {
         m_banner->setText(*s.catalogOffline);
         m_banner->addAction(m_tryAgain);
     } else if (s.runsError) {
         m_banner->setText(*s.runsError);
+        m_banner->setMessageType(KMessageWidget::Error);
     } else if (tooBig) {
         m_banner->setText(
             tr("Local copies of NAS clips take %1, more than the %2 set in Settings. Remove the ones "
@@ -962,12 +1146,16 @@ void LibraryPage::refreshControls()
     }
     m_banner->setVisible(noFolders || s.catalogOffline || s.runsError || tooBig);
 
-    m_rescan->setEnabled(!s.busy && !noFolders);
     m_proxies->setEnabled(!s.busy && !s.clips.empty());
     m_proxies->setToolTip(s.selected.isEmpty() ? tr("Make a proxy for every clip without one")
                                                : tr("Make proxies for the ticked clips"));
-    m_time->setEnabled(s.selected.size() == 1);
+    m_timeIt->setEnabled(s.selected.size() == 1);
+    m_openFolder->setEnabled(s.selected.size() == 1);
     m_autoPlace->setEnabled(!s.busy && !s.selected.isEmpty());
+    m_organise->setEnabled(!s.selected.isEmpty());
+    for (QAction *a : {m_pick, m_reject, m_clearFlag}) {
+        a->setEnabled(!s.selected.isEmpty());
+    }
     const auto runs = static_cast<std::size_t>(tickedRuns(s).size());
     m_render->setEnabled(runs > 0);
     m_toResolve->setEnabled(runs > 0);
@@ -980,15 +1168,15 @@ void LibraryPage::refreshControls()
             onNas.push_back(&c);
         }
     }
-    const bool anyOnNas = !onNas.empty();
-    m_copyHere->setVisible(anyOnNas);
+    const bool nas = std::ranges::any_of(s.clips, [&](const Clip &c) { return s.roots.onNas(c.path); });
+    for (QAction *a : {m_copyHere, m_proxiesHere, m_removeLocal, m_separators[1]}) {
+        a->setVisible(nas);
+    }
     m_copyHere->setEnabled(
         !s.busy && s.roots.nasOnline && std::ranges::any_of(onNas, [](const Clip *c) { return !c->local; }));
-    m_proxiesHere->setVisible(anyOnNas);
     m_proxiesHere->setEnabled(!s.busy && s.roots.nasOnline && s.roots.local
         && std::ranges::any_of(
             onNas, [](const Clip *c) { return !c->local && c->proxy.kind != ProxyState::Kind::Ready; }));
-    m_removeLocal->setVisible(anyOnNas);
     m_removeLocal->setEnabled(!s.busy && std::ranges::any_of(onNas, [](const Clip *c) { return here(*c); }));
     const QString why = tr("None of the ticked clips is timed yet: time them first");
     m_render->setToolTip(runs == 0 ? why : tr("Render the ticked clips' timer overlays (in Jobs)"));
@@ -996,18 +1184,11 @@ void LibraryPage::refreshControls()
             ? why
             : tr("Put the ticked clips' runs in DaVinci Resolve, rendering any overlay "
                  "that's missing or out of date first"));
-    m_tickedBar->setVisible(!s.selected.isEmpty());
+    m_tickedLabel->setVisible(!s.selected.isEmpty());
     m_tickedLabel->setText(tickedText(static_cast<std::size_t>(s.selected.size()), runs));
     m_stop->setVisible(s.busy);
-
-    const int shown = m_model->rowCount();
-    const auto ticked = static_cast<int>(s.selected.size());
-    m_syncing = true;
-    m_tickAll->setCheckState(shown > 0 && ticked >= shown ? Qt::Checked
-            : ticked > 0                                  ? Qt::PartiallyChecked
-                                                          : Qt::Unchecked);
-    m_syncing = false;
-    m_tickAll->setEnabled(shown > 0);
+    m_busyRow->setVisible(s.busy);
+    m_table->viewport()->update();
 
     const auto withProxy = std::ranges::count_if(
         s.clips, [](const Clip &c) { return c.proxy.kind == ProxyState::Kind::Ready; });
@@ -1019,6 +1200,9 @@ void LibraryPage::refreshControls()
                          .arg(withProxy);
     if (onNasOnly > 0) {
         counts += tr(" · %1 more on the NAS").arg(onNasOnly);
+    }
+    if (!s.selected.isEmpty()) {
+        counts += QStringLiteral(" — ");
     }
     m_counts->setText(counts);
 }
@@ -1045,7 +1229,7 @@ void LibraryPage::handle(Reply reply)
     } else if (const auto *st = std::get_if<StatusReply>(&reply)) {
         m_shared->taskProgress(TaskKey, st->text, st->fraction);
         say(st->text);
-        m_progress->show();
+        m_busyRow->show();
         if (st->fraction) {
             m_progress->setRange(0, 1000);
             m_progress->setValue(static_cast<int>(*st->fraction * 1000));
@@ -1075,7 +1259,7 @@ void LibraryPage::handle(Reply reply)
         const bool rescan = m_rescanWanted;
         const QStringList imported = wasScan && !rescan ? std::exchange(m_pendingAuto, {}) : QStringList {};
         say(done->text);
-        m_progress->hide();
+        m_busyRow->hide();
         // Auto-placing makes drafts; show them.
         loadRuns();
         fillViews();
@@ -1213,7 +1397,7 @@ void LibraryPage::startAuto(const QStringList &paths, bool quiet)
             .arg(quiet ? tr("Imported clips: ") : QString())
             .arg(jobs.size())
             .arg(clips, skipped > 0 ? tr(" (skipping %1 with runs or drafts)").arg(skipped) : QString()));
-    m_progress->show();
+    m_busyRow->show();
     const QString title = tr("Placing markers in %1 %2").arg(jobs.size()).arg(clips);
     send(AutoPlaceCommand {std::move(jobs), std::move(*references), m_state.roots}, title);
 }
@@ -1234,7 +1418,7 @@ void LibraryPage::organise(std::optional<library::organise::Flag> flag)
     auto library = Library::openDefault();
     auto saved = library.and_then([&](Library &l) { return library::organise::setFlag(l, keys, flag); });
     if (!saved) {
-        say(tr("Not saved: %1").arg(saved.error().message));
+        say(tr("Not saved: %1").arg(saved.error().message), true);
     } else if (!flag) {
         say(tr("Cleared the flag on %1.").arg(what));
     } else {
@@ -1412,7 +1596,7 @@ void LibraryPage::addToVideo()
     auto library = Library::openDefault();
     auto videos = library.and_then([](Library &l) { return library::videos::videos(l); });
     if (!videos) {
-        say(tr("The videos couldn't be read: %1").arg(videos.error().message));
+        say(tr("The videos couldn't be read: %1").arg(videos.error().message), true);
         return;
     }
     std::vector<std::pair<std::int64_t, QString>> open;
@@ -1425,14 +1609,14 @@ void LibraryPage::addToVideo()
         this, items.size(), open, [this, items](std::optional<std::int64_t> chosen, const QString &title) {
             auto l = Library::openDefault();
             if (!l) {
-                say(tr("Not added: %1").arg(l.error().message));
+                say(tr("Not added: %1").arg(l.error().message), true);
                 return;
             }
             Result<std::int64_t> id = chosen ? Result<std::int64_t>(*chosen)
                                              : library::videos::newVideo(*l, title, QStringLiteral("clips"));
             auto added = id.and_then([&](std::int64_t v) { return library::videos::addItems(*l, v, items); });
             if (!added) {
-                say(tr("Not added: %1").arg(added.error().message));
+                say(tr("Not added: %1").arg(added.error().message), true);
                 return;
             }
             const std::size_t skipped = items.size() - *added;
@@ -1517,7 +1701,7 @@ void LibraryPage::renameSelected()
                     return QString();
                 });
                 if (!saved) {
-                    say(tr("Not saved: %1").arg(saved.error().message));
+                    say(tr("Not saved: %1").arg(saved.error().message), true);
                 }
                 reload();
             });
@@ -1555,7 +1739,7 @@ void LibraryPage::renameSelected()
                     return QString();
                 });
                 if (!gone) {
-                    say(tr("Not deleted: %1").arg(gone.error().message));
+                    say(tr("Not deleted: %1").arg(gone.error().message), true);
                 }
                 reload();
             },
@@ -1566,7 +1750,7 @@ void LibraryPage::renameSelected()
                     return QString();
                 });
                 if (!renamed) {
-                    say(tr("Not renamed: %1").arg(renamed.error().message));
+                    say(tr("Not renamed: %1").arg(renamed.error().message), true);
                 }
                 reload();
             });
@@ -1592,7 +1776,7 @@ void LibraryPage::startCopies(Copies what)
     }
     const std::size_t n = clips.size();
     say(proxiesOnly ? tr("Bringing proxies from the NAS…") : tr("Copying from the NAS…"));
-    m_progress->show();
+    m_busyRow->show();
     send(CopiesCommand {what, std::move(clips), m_state.roots},
         proxiesOnly ? tr("Bringing %1 %2 here").arg(n).arg(plural(n, tr("proxy"), tr("proxies")))
                     : tr("Copying %1 %2 here").arg(n).arg(plural(n, tr("clip"), tr("clips"))));

@@ -49,15 +49,6 @@ QLabel *label(QWidget *parent, bool rich = false)
     return l;
 }
 
-QLabel *heading(const QString &text, QWidget *parent)
-{
-    auto *l = new QLabel(text, parent);
-    QFont f = l->font();
-    f.setBold(true);
-    l->setFont(f);
-    return l;
-}
-
 QColor colour(Look look, const QWidget *on)
 {
     const KColorScheme scheme(QPalette::Active, KColorScheme::View);
@@ -659,6 +650,26 @@ QString TracksPage::cell(int row, int column) const
 {
     const auto *item = m_board->item(row, column);
     return item != nullptr ? item->text() : QString();
+}
+
+QList<QAction *> TracksPage::toolbarActions() const
+{
+    return {};
+}
+
+bool TracksPage::canReload() const
+{
+    return false;
+}
+
+void TracksPage::reloadPage()
+{
+    (void)this;
+}
+
+bool TracksPage::findInPage()
+{
+    return false;
 }
 
 } // namespace ghostrun::app
