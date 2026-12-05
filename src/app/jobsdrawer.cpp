@@ -2,6 +2,7 @@
 
 #include "app/appearance.h"
 #include "app/dialogs.h"
+#include "app/flowlayout.h"
 #include "app/runner.h"
 #include "library/videos.h"
 #include "render/encode.h"
@@ -91,7 +92,7 @@ JobsDrawer::JobsDrawer(Shared *shared, QWidget *parent)
     bold.setBold(true);
     title->setFont(bold);
     head->addWidget(title, 1);
-    auto *clear = new QPushButton(tr("Clear done"), m_tasksSection);
+    auto *clear = new QPushButton(tr("Clear Done"), m_tasksSection);
     clear->setFlat(true);
     clear->setToolTip(tr("Take finished work off the list"));
     connect(clear, &QPushButton::clicked, m_shared, &Shared::tasksClearDone);
@@ -177,30 +178,31 @@ QWidget *JobsDrawer::buildRenders(QWidget *parent)
     bold.setBold(true);
     title->setFont(bold);
     v->addWidget(title);
-    auto *where = new QHBoxLayout;
     m_folder = new QLabel(section);
     m_folder->setWordWrap(true);
     dim(m_folder);
-    where->addWidget(m_folder, 1);
-    auto *change = new QPushButton(tr("Change…"), section);
-    change->setToolTip(tr("What overlays compare with, the ghost, and where they go (Settings → Overlays)"));
-    where->addWidget(change, 0, Qt::AlignTop);
-    v->addLayout(where);
+    v->addWidget(m_folder);
 
-    auto *bar = new QHBoxLayout;
-    m_add = new QPushButton(tr("Add unrendered"), section);
+    // The buttons wrap onto more lines when the drawer is narrow.
+    auto *buttons = new QWidget(section);
+    auto *bar = new FlowLayout(buttons);
+    bar->setContentsMargins(0, 0, 0, 0);
+    auto *change
+        = new QPushButton(QIcon::fromTheme(QStringLiteral("configure")), tr("Overlay Settings…"), section);
+    change->setToolTip(tr("What overlays compare with, the ghost, and where they go (Settings → Overlays)"));
+    m_add = new QPushButton(tr("Add Unrendered"), section);
     m_add->setToolTip(tr("Queue every counted run whose overlay hasn't been rendered, or is out of date"));
-    m_clear = new QPushButton(tr("Clear done"), section);
+    m_clear = new QPushButton(tr("Clear Done"), section);
     m_clear->setToolTip(tr("Take finished renders off the list"));
-    m_stop = new QPushButton(tr("Stop"), section);
-    m_start = new QPushButton(tr("Render"), section);
-    m_start->setDefault(true);
+    m_stop = new QPushButton(QIcon::fromTheme(QStringLiteral("process-stop")), tr("Stop"), section);
+    m_start
+        = new QPushButton(QIcon::fromTheme(QStringLiteral("media-playback-start")), tr("Render"), section);
+    bar->addWidget(m_start);
     bar->addWidget(m_add);
-    bar->addStretch(1);
+    bar->addWidget(change);
     bar->addWidget(m_clear);
     bar->addWidget(m_stop);
-    bar->addWidget(m_start);
-    v->addLayout(bar);
+    v->addWidget(buttons);
 
     m_empty
         = new QLabel(tr("Nothing to render. Tick clips in the Library (or runs on Tracks) and press Render "
@@ -594,18 +596,18 @@ QWidget *JobsDrawer::buildResolve(QWidget *parent)
     dim(m_resolveStatus);
     v->addWidget(m_resolveStatus);
     m_resolveButtons = new QWidget(section);
-    auto *buttons = new QHBoxLayout(m_resolveButtons);
+    auto *buttons = new FlowLayout(m_resolveButtons);
     buttons->setContentsMargins(0, 0, 0, 0);
-    auto *check = new QPushButton(tr("Check"), m_resolveButtons);
+    auto *check
+        = new QPushButton(QIcon::fromTheme(QStringLiteral("view-refresh")), tr("Check"), m_resolveButtons);
     check->setToolTip(tr("See whether Resolve is running and which project is open"));
-    m_newProject = new QPushButton(tr("New project…"), m_resolveButtons);
+    m_newProject = new QPushButton(tr("New Project…"), m_resolveButtons);
     m_newProject->setToolTip(tr("Start a Resolve project with the finished runs back to back: clips on V1, "
                                 "overlays on V2, proxies linked"));
-    m_addToResolve = new QPushButton(tr("Add to open timeline"), m_resolveButtons);
+    m_addToResolve = new QPushButton(tr("Add to Open Timeline"), m_resolveButtons);
     m_addToResolve->setToolTip(
         tr("Put each finished overlay on the track above its clip in Resolve's current "
            "timeline, adding clips that aren't there yet at its end"));
-    buttons->addStretch(1);
     buttons->addWidget(check);
     buttons->addWidget(m_newProject);
     buttons->addWidget(m_addToResolve);

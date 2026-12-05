@@ -186,7 +186,7 @@ SettingsDialog::SettingsDialog(Shared *shared, Updates *updates, QWidget *parent
     , m_shared(shared)
 {
     setWindowTitle(tr("Settings"));
-    setFaceType(KPageDialog::List);
+    setFaceType(KPageDialog::FlatList);
     setStandardButtons(QDialogButtonBox::Close);
     setAttribute(Qt::WA_DeleteOnClose);
     addPage(appearancePage(), tr("Appearance"))

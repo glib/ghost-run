@@ -669,7 +669,7 @@ void CatalogSettings::confirmStop()
            "can be reached). The shared catalog stays as it is for other machines.")
             .arg(cfg.describe()),
         QMessageBox::Cancel, this);
-    auto *go = box.addButton(tr("Stop sharing"), QMessageBox::DestructiveRole);
+    auto *go = box.addButton(tr("Stop Sharing"), QMessageBox::DestructiveRole);
     box.setDefaultButton(QMessageBox::Cancel);
     box.exec();
     if (box.clickedButton() != go) {

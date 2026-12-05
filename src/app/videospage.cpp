@@ -15,7 +15,9 @@
 #include "library/shared.h"
 #include "library/strava.h"
 
-#include <QButtonGroup>
+#include <KActionMenu>
+#include <KSeparator>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDate>
@@ -27,11 +29,15 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
-#include <QShortcut>
+#include <QScrollBar>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QStyle>
+#include <QTabBar>
+#include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
@@ -146,68 +152,63 @@ VideosPage::~VideosPage()
 void VideosPage::build()
 {
     auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    const int gap = style()->pixelMetric(QStyle::PM_LayoutHorizontalSpacing);
 
-    auto *top = new QHBoxLayout;
-    top->addWidget(heading(tr("Videos"), this));
-    top->addStretch();
-    auto *newVideo = new QPushButton(QIcon::fromTheme(QStringLiteral("list-add")), tr("New video…"), this);
-    newVideo->setToolTip(tr("Start a video, then add its clips from the Library (Organise → Add to video…), "
-                            "or make one of a kind"));
-    top->addWidget(newVideo);
+    // The toolbar's actions.
+    m_newVideo = new QAction(QIcon::fromTheme(QStringLiteral("list-add")), tr("New Video…"), this);
+    m_newVideo->setToolTip(
+        tr("Start a video, then add its clips from the Library (Organise → Add to Video…), "
+           "or make one of a kind"));
+    m_newVideo->setShortcut(QKeySequence::New);
+    m_newVideo->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    addAction(m_newVideo);
+    connect(m_newVideo, &QAction::triggered, this, [this] { newVideoDialog(); });
     // What works on the project open in Resolve, in a menu.
-    m_resolveMenu = new QToolButton(this);
-    m_resolveMenu->setText(tr("Resolve"));
+    m_resolveMenu = new KActionMenu(QIcon::fromTheme(QStringLiteral("document-send")), tr("Resolve"), this);
     m_resolveMenu->setToolTip(tr("The project open in Resolve"));
     m_resolveMenu->setPopupMode(QToolButton::InstantPopup);
-    m_resolveMenu->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    auto *menu = new QMenu(m_resolveMenu);
+    auto *menu = m_resolveMenu->menu();
     menu->setToolTipsVisible(true);
-    menu->addAction(tr("Link open timeline"), this, [this] { linkOpenTimeline(); })
+    menu->addAction(tr("Link Open Timeline"), this, [this] { linkOpenTimeline(); })
         ->setToolTip(tr("Make a video of the timeline open in Resolve, with the clips it uses"));
-    menu->addAction(tr("Bring back footage…"), this, [this] { bringBackDialog(); })
+    menu->addAction(tr("Bring Back Footage…"), this, [this] { bringBackDialog(); })
         ->setToolTip(
             tr("For a project whose files have moved to the NAS: copy the clips it uses here and point "
                "Resolve at them"));
-    m_resolveMenu->setMenu(menu);
-    top->addWidget(m_resolveMenu);
-    layout->addLayout(top);
-    connect(newVideo, &QPushButton::clicked, this, [this] { newVideoDialog(); });
 
     auto *split = new QSplitter(Qt::Horizontal, this);
+    split->setHandleWidth(1);
     auto *side = new QWidget(split);
     auto *sideLayout = new QVBoxLayout(side);
     sideLayout->setContentsMargins(0, 0, 0, 0);
-    auto *switcher = new QHBoxLayout;
-    switcher->setSpacing(0);
-    m_showVideos = new QToolButton(side);
-    m_showVideos->setText(tr("Videos"));
-    m_showVideos->setToolTip(tr("Your videos"));
-    m_showProjects = new QToolButton(side);
-    m_showProjects->setText(tr("Projects"));
-    m_showProjects->setToolTip(tr("Resolve's projects and their timelines, read from Resolve's database"));
-    m_switch = new QButtonGroup(this);
-    for (QToolButton *b : {m_showVideos, m_showProjects}) {
-        b->setCheckable(true);
-        b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        m_switch->addButton(b);
-        switcher->addWidget(b);
-    }
-    (m_projectsView ? m_showProjects : m_showVideos)->setChecked(true);
-    connect(m_showProjects, &QToolButton::toggled, this, [this](bool on) { showProjects(on); });
-    sideLayout->addLayout(switcher);
-    auto *search = new QLineEdit(side);
-    search->setPlaceholderText(tr("Find a video, project or timeline"));
-    search->setAccessibleName(tr("Find a video, project or timeline"));
-    search->setClearButtonEnabled(true);
-    sideLayout->addWidget(search);
-    auto *find = new QShortcut(QKeySequence::Find, this);
-    find->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(find, &QShortcut::activated, search, [search] { search->setFocus(); });
-    connect(search, &QLineEdit::textChanged, this, &VideosPage::setSearch);
+    sideLayout->setSpacing(0);
+    m_tabs = new QTabBar(side);
+    m_tabs->setDocumentMode(true);
+    m_tabs->setExpanding(true);
+    m_tabs->setDrawBase(false);
+    m_tabs->addTab(tr("Videos"));
+    m_tabs->setTabToolTip(0, tr("Your videos"));
+    m_tabs->addTab(tr("Projects"));
+    m_tabs->setTabToolTip(1, tr("Resolve's projects and their timelines, read from Resolve's database"));
+    m_tabs->setCurrentIndex(m_projectsView ? 1 : 0);
+    connect(m_tabs, &QTabBar::currentChanged, this, [this](int index) { showProjects(index == 1); });
+    sideLayout->addWidget(m_tabs);
+    m_searchBox = new QLineEdit(side);
+    m_searchBox->setPlaceholderText(tr("Find a video, project or timeline"));
+    m_searchBox->setAccessibleName(tr("Find a video, project or timeline"));
+    m_searchBox->setClearButtonEnabled(true);
+    auto *searchRow = new QHBoxLayout;
+    searchRow->setContentsMargins(gap / 2, gap / 2, gap / 2, gap / 2);
+    searchRow->addWidget(m_searchBox);
+    sideLayout->addLayout(searchRow);
+    connect(m_searchBox, &QLineEdit::textChanged, this, &VideosPage::setSearch);
     m_list = new QTreeWidget(side);
     m_list->setObjectName(QStringLiteral("videos"));
     m_list->setAccessibleName(tr("Videos"));
-    m_list->setMinimumWidth(260);
+    m_list->setMinimumWidth(fontMetrics().averageCharWidth() * 30);
+    m_list->setFrameShape(QFrame::NoFrame);
     m_list->setHeaderHidden(true);
     m_list->setColumnCount(1);
     m_list->setTextElideMode(Qt::ElideRight);
@@ -237,6 +238,7 @@ void VideosPage::build()
         }
     });
     m_note = label(QString(), side);
+    m_note->setContentsMargins(gap, gap / 2, gap, gap / 2);
     dim(m_note);
     m_note->hide();
     sideLayout->addWidget(m_note);
@@ -249,6 +251,7 @@ void VideosPage::build()
            "to the NAS, open it in Resolve and choose Resolve → Bring back footage…."),
         m_stack);
     empty->setAlignment(Qt::AlignCenter);
+    empty->setContentsMargins(gap * 4, gap * 4, gap * 4, gap * 4);
     dim(empty);
     m_stack->addWidget(empty);
     auto *detailPage = new QWidget(m_stack);
@@ -261,15 +264,12 @@ void VideosPage::build()
     // The video's buttons, kept in view under its details however far they scroll.
     m_bar = new QWidget(detailPage);
     new QHBoxLayout(m_bar);
-    m_bar->layout()->setContentsMargins(0, 0, 0, 0);
+    m_bar->layout()->setContentsMargins(gap, gap / 2, gap, gap / 2);
+    detailLayout->addWidget(new KSeparator(detailPage));
     detailLayout->addWidget(m_bar);
     m_stack->addWidget(detailPage);
     split->setStretchFactor(1, 1);
     layout->addWidget(split, 1);
-
-    m_status = label(QString(), this);
-    m_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    layout->addWidget(m_status);
 }
 
 void VideosPage::reload()
@@ -289,7 +289,7 @@ void VideosPage::reload()
         return Read {std::move(videos), std::move(clips), std::move(usage), std::move(readBack)};
     }();
     if (!read) {
-        say(tr("The catalog couldn't be read: %1").arg(read.error().message));
+        say(tr("The catalog couldn't be read: %1").arg(read.error().message), true);
         return;
     }
     auto &[videos, clips, usage, readBack] = *read;
@@ -332,7 +332,7 @@ void VideosPage::showProjects(bool on)
         return;
     }
     m_projectsView = on;
-    (on ? m_showProjects : m_showVideos)->setChecked(true);
+    m_tabs->setCurrentIndex(on ? 1 : 0);
     fillList();
 }
 
@@ -533,6 +533,16 @@ const Video *VideosPage::shown() const
 
 void VideosPage::showDetail()
 {
+    // The same video again (after its own save, or a reload): not rebuilt
+    // while someone is in its form, and kept scrolled where it was.
+    const Video *again = m_picked ? nullptr : shown();
+    const bool same = again != nullptr && m_detailId == again->id;
+    if (QWidget *old = m_scroll->widget();
+        same && old != nullptr && old->isAncestorOf(QApplication::focusWidget())) {
+        return;
+    }
+    const int scrolled = same ? m_scroll->verticalScrollBar()->value() : 0;
+    m_detailId.reset();
     // The old ones go once whatever signal led here is done with them.
     if (QWidget *old = m_scroll->takeWidget()) {
         old->hide();
@@ -587,6 +597,7 @@ void VideosPage::showDetail()
             setTitle(title->text());
         }
     });
+    title->setMaximumWidth(fontMetrics().averageCharWidth() * 60);
     form->addRow(tr("Title"), title);
     auto *status = new QComboBox(detail);
     status->setAccessibleName(tr("Status"));
@@ -605,6 +616,7 @@ void VideosPage::showDetail()
             setLink(link->text());
         }
     });
+    link->setMaximumWidth(fontMetrics().averageCharWidth() * 60);
     form->addRow(tr("YouTube link"), link);
     auto *date = new QLineEdit(video.published.value_or(QString()), detail);
     date->setAccessibleName(tr("Published on"));
@@ -615,6 +627,7 @@ void VideosPage::showDetail()
             setPublished(date->text());
         }
     });
+    date->setMaximumWidth(fontMetrics().averageCharWidth() * 16);
     form->addRow(tr("Published on"), date);
     auto *resolveRow = new QHBoxLayout;
     const auto used = m_usage.contains(video.id) ? m_usage.at(video.id).size() : 0;
@@ -628,7 +641,7 @@ void VideosPage::showDetail()
     m_resolveLine = label(inResolve, detail);
     resolveRow->addWidget(m_resolveLine, 1);
     if (video.project) {
-        auto *read = new QPushButton(tr("Read back"), detail);
+        auto *read = new QPushButton(tr("Read Back"), detail);
         read->setEnabled(!m_busy);
         read->setToolTip(tr("Record which clips the timeline uses now (open its project in Resolve first)"));
         connect(read, &QPushButton::clicked, this, [this, id = video.id] { readBack(id, false); });
@@ -650,10 +663,18 @@ void VideosPage::showDetail()
     }
     v->addStretch();
     m_scroll->setWidget(detail);
+    m_detailId = video.id;
+    if (scrolled > 0) {
+        QTimer::singleShot(0, m_scroll, [bar = QPointer(m_scroll->verticalScrollBar()), scrolled] {
+            if (bar) {
+                bar->setValue(scrolled);
+            }
+        });
+    }
 
     auto *bar = m_bar->layout();
     auto *remove
-        = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-delete")), tr("Delete video…"), m_bar);
+        = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-delete")), tr("Delete Video…"), m_bar);
     connect(remove, &QPushButton::clicked, this, [this] { askDelete(); });
     bar->addWidget(remove);
     static_cast<QHBoxLayout *>(bar)->addStretch();
@@ -665,7 +686,7 @@ void VideosPage::showDetail()
         }
     }
     if (!local.empty()) {
-        auto *free = new QPushButton(tr("Remove local copies…"), m_bar);
+        auto *free = new QPushButton(tr("Remove Local Copies…"), m_bar);
         free->setEnabled(!m_busy);
         free->setToolTip(
             tr("Remove the copies of its clips on this machine that no other unfinished video needs "
@@ -674,8 +695,7 @@ void VideosPage::showDetail()
         bar->addWidget(free);
     }
     auto *buildIt
-        = new QPushButton(video.project ? tr("Build again in Resolve") : tr("Build in Resolve"), m_bar);
-    buildIt->setDefault(!video.project);
+        = new QPushButton(video.project ? tr("Build Again in Resolve") : tr("Build in Resolve"), m_bar);
     buildIt->setEnabled(!video.items.empty());
     buildIt->setToolTip(tr("Make a Resolve project with these clips back to back (timers rendered, NAS clips "
                            "copied here first); see Jobs"));
@@ -684,10 +704,9 @@ void VideosPage::showDetail()
     if (video.project) {
         const auto *r = rowOf(video.id);
         auto *open = new QPushButton(r != nullptr && r->footage.onNas + r->footage.elsewhere > 0
-                ? tr("Copy footage and open in Resolve")
+                ? tr("Copy Footage and Open in Resolve")
                 : tr("Open in Resolve"),
             m_bar);
-        open->setDefault(true);
         open->setEnabled(!m_busy);
         open->setToolTip(
             tr("Copy what its timeline uses from the NAS, then open it in Resolve, starting Resolve if "
@@ -740,7 +759,6 @@ void VideosPage::showTimeline(const resolveprojects::Row &r)
         [this, project = r.project, timeline = r.timeline] { hydrateAndOpen(project, timeline); });
     bar->addWidget(open);
     auto *make = new QPushButton(tr("Make it a video"), m_bar);
-    make->setDefault(true);
     make->setEnabled(!m_busy);
     make->setToolTip(tr("Add it to Videos, with the clips it uses from the Library"));
     connect(make, &QPushButton::clicked, this,
@@ -820,7 +838,6 @@ void VideosPage::showProject(const QString &project)
             ? tr("Copy footage and open in Resolve")
             : tr("Open in Resolve"),
         m_bar);
-    open->setDefault(true);
     open->setEnabled(!m_busy);
     open->setToolTip(
         tr("Open it at its newest timeline, %1, copying what that uses from the NAS first (you'll see "
@@ -871,7 +888,7 @@ void VideosPage::makeVideoOf(const QString &project, const QString &timeline)
         return linkFound(library, project, timeline, found);
     }();
     if (!linked) {
-        say(tr("Not made: %1").arg(linked.error().message));
+        say(tr("Not made: %1").arg(linked.error().message), true);
         return;
     }
     say(linked->second);
@@ -953,7 +970,7 @@ void VideosPage::save(const std::function<void(Video &)> &edit)
     auto saved = library ? library::videos::saveVideo(*library, video)
                          : Result<void>(std::unexpected(library.error()));
     if (!saved) {
-        say(tr("Not saved: %1").arg(saved.error().message));
+        say(tr("Not saved: %1").arg(saved.error().message), true);
         return;
     }
     // As saved until the reload, so edits made before it build on this one.
@@ -973,7 +990,7 @@ void VideosPage::saveItems(const std::function<void(std::vector<Item> &)> &edit)
     auto saved = library ? library::videos::setItems(*library, found->id, items)
                          : Result<void>(std::unexpected(library.error()));
     if (!saved) {
-        say(tr("Not saved: %1").arg(saved.error().message));
+        say(tr("Not saved: %1").arg(saved.error().message), true);
         return;
     }
     // As saved until the reload, so edits made before it build on this one.
@@ -1010,7 +1027,7 @@ void VideosPage::setPublished(const QString &date)
 {
     const QString text = date.trimmed();
     if (!text.isEmpty() && !isDate(text)) {
-        say(tr("Write the date as YYYY-MM-DD, e.g. 2026-11-27."));
+        say(tr("Write the date as YYYY-MM-DD, e.g. 2026-11-27."), true);
         return;
     }
     save([&](Video &v) { v.published = text.isEmpty() ? std::nullopt : std::optional(text); });
@@ -1141,7 +1158,7 @@ Result<std::int64_t> VideosPage::make(
         return id;
     }();
     if (!made) {
-        say(tr("Not made: %1").arg(made.error().message));
+        say(tr("Not made: %1").arg(made.error().message), true);
         return made;
     }
     m_selected = *made;
@@ -1266,7 +1283,7 @@ void VideosPage::deleteShown()
     auto deleted = library ? library::videos::deleteVideo(*library, v->id)
                            : Result<void>(std::unexpected(library.error()));
     if (!deleted) {
-        say(tr("Not deleted: %1").arg(deleted.error().message));
+        say(tr("Not deleted: %1").arg(deleted.error().message), true);
         return;
     }
     m_shared->videosChanged();
@@ -1334,7 +1351,7 @@ void VideosPage::handle(const Reply &reply)
         break;
     case Reply::Kind::Error:
         m_shared->taskFinish(key, false, reply.text);
-        say(reply.text);
+        say(reply.text, true);
         break;
     case Reply::Kind::Freeable:
         m_shared->taskFinish(key, true, reply.text);
@@ -1382,7 +1399,7 @@ void VideosPage::published()
     auto clips = library ? freeableClips(*library, v->id, librarypage::roots())
                          : Result<std::vector<Clip>>(std::unexpected(library.error()));
     if (!clips) {
-        say(clips.error().message);
+        say(clips.error().message, true);
     } else if (!clips->empty()) {
         offerToFree(std::move(*clips), QString());
     }
@@ -1663,14 +1680,17 @@ void VideosPage::startBringBack(const std::shared_ptr<Found> &found, bool proxie
         });
 }
 
-void VideosPage::say(const QString &text)
+void VideosPage::say(const QString &text, bool error)
 {
-    m_status->setText(text);
+    m_status = text;
+    if (!text.isEmpty()) {
+        m_shared->say(text, error ? Shared::Tone::Error : Shared::Tone::Info);
+    }
 }
 
 QString VideosPage::status() const
 {
-    return m_status->text();
+    return m_status;
 }
 
 QString VideosPage::resolveLine() const
@@ -1707,22 +1727,24 @@ QStringList VideosPage::items() const
 
 QList<QAction *> VideosPage::toolbarActions() const
 {
-    return {};
+    return {m_newVideo, m_resolveMenu};
 }
 
 bool VideosPage::canReload() const
 {
-    return false;
+    return !m_busy;
 }
 
 void VideosPage::reloadPage()
 {
-    (void)this;
+    reload();
 }
 
 bool VideosPage::findInPage()
 {
-    return false;
+    m_searchBox->setFocus(Qt::ShortcutFocusReason);
+    m_searchBox->selectAll();
+    return true;
 }
 
 } // namespace ghostrun::app

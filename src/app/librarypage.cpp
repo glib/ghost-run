@@ -607,7 +607,8 @@ void LibraryPage::build()
     m_filter = new QCheckBox(tr("Only without a proxy"), this);
     m_filter->setAccessibleName(tr("Show only clips without a proxy"));
     line->addWidget(m_counts);
-    line->addWidget(m_tickedLabel, 1);
+    line->addWidget(m_tickedLabel);
+    line->addStretch(1);
     line->addWidget(m_filter);
     layout->addLayout(line);
     layout->addWidget(new KSeparator(this));
@@ -1328,7 +1329,7 @@ void LibraryPage::confirmProxies()
     auto *box = new QMessageBox(
         QMessageBox::Question, tr("Make proxies?"), proxiesQuestion(queue), QMessageBox::Cancel, this);
     box->setAttribute(Qt::WA_DeleteOnClose);
-    QPushButton *make = box->addButton(tr("Make proxies"), QMessageBox::AcceptRole);
+    QPushButton *make = box->addButton(tr("Make Proxies"), QMessageBox::AcceptRole);
     box->setDefaultButton(make);
     connect(box, &QMessageBox::finished, this, [this, box, make, queue = std::move(queue)] {
         if (box->clickedButton() != make || m_state.busy) {

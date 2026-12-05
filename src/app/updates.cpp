@@ -159,7 +159,7 @@ void Updates::askInstall(QWidget *parent)
             .arg(version().toString(), notes),
         QMessageBox::NoButton, parent);
     box->setAttribute(Qt::WA_DeleteOnClose);
-    box->addButton(tr("Not now"), QMessageBox::RejectRole);
+    box->addButton(tr("Not Now"), QMessageBox::RejectRole);
     auto *go = box->addButton(tr("Update"), QMessageBox::AcceptRole);
     box->setDefaultButton(go);
     connect(box, &QMessageBox::buttonClicked, this, [this, go](QAbstractButton *b) {
@@ -181,7 +181,7 @@ void Updates::askRestart(QWidget *parent)
         tr("Renders and copies that are running stop. An import that's running asks first."),
         QMessageBox::NoButton, parent);
     box->setAttribute(Qt::WA_DeleteOnClose);
-    box->addButton(tr("Not now"), QMessageBox::RejectRole);
+    box->addButton(tr("Not Now"), QMessageBox::RejectRole);
     auto *go = box->addButton(tr("Restart"), QMessageBox::AcceptRole);
     box->setDefaultButton(go);
     QWidget *window = parent->window();
@@ -307,7 +307,8 @@ KMessageWidget *updateBanner(Updates *updates, QWidget *parent)
     auto *banner = new KMessageWidget(parent);
     banner->setMessageType(KMessageWidget::Information);
     banner->setWordWrap(true);
-    banner->setCloseButtonVisible(false);
+    // Closing it hides it until there's something new to say.
+    banner->setCloseButtonVisible(true);
     auto *action = new QAction(banner);
     banner->addAction(action);
     QObject::connect(action, &QAction::triggered, banner, [updates, banner] {
@@ -327,10 +328,16 @@ KMessageWidget *updateBanner(Updates *updates, QWidget *parent)
             banner->hide();
             return;
         }
+        if (banner->isVisible() && banner->text() == says->first) {
+            return;
+        }
+        banner->setMessageType(std::holds_alternative<Updates::Failed>(updates->state())
+                ? KMessageWidget::Error
+                : KMessageWidget::Information);
         banner->setText(says->first);
         action->setText(says->second);
         action->setVisible(!says->second.isEmpty());
-        banner->show();
+        banner->animatedShow();
     };
     show();
     QObject::connect(updates, &Updates::changed, banner, show);

@@ -10,6 +10,7 @@
 
 #include <KColorScheme>
 #include <KMessageWidget>
+#include <KSeparator>
 #include <QAction>
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -22,11 +23,13 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMouseEvent>
 #include <QPixmap>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedWidget>
+#include <QStyle>
 #include <QTimer>
 #include <QToolButton>
 #include <QUrl>
@@ -77,6 +80,22 @@ KMessageWidget::MessageType messageType(Tone tone)
     }
     return KMessageWidget::Information;
 }
+
+/// A clip's row: a click anywhere but its boxes ticks it.
+class ClickRow : public QWidget {
+public:
+    using QWidget::QWidget;
+    std::function<void()> clicked;
+
+protected:
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::LeftButton && rect().contains(event->position().toPoint()) && clicked) {
+            clicked();
+        }
+        QWidget::mouseReleaseEvent(event);
+    }
+};
 
 QString joined(const QString &folder, const QString &relative)
 {
@@ -141,24 +160,32 @@ QString ImportPage::clipStatus(const QString &relative) const
 void ImportPage::build()
 {
     auto *layout = new QVBoxLayout(this);
-    layout->setSpacing(10);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
 
-    auto *header = new QHBoxLayout;
-    header->addWidget(heading(tr("Inbox"), this));
-    auto *subtitle = new QLabel(tr("New footage: card to NAS"), this);
-    subtitle->setForegroundRole(QPalette::PlaceholderText);
-    header->addWidget(subtitle, 1);
-    layout->addLayout(header);
+    // The toolbar's actions.
+    m_importAction = new QAction(QIcon::fromTheme(QStringLiteral("document-import")), tr("Import"), this);
+    m_importAction->setToolTip(
+        tr("Copy the ticked clips to the NAS, verify them and make the editing copies"));
+    m_stopAction = new QAction(QIcon::fromTheme(QStringLiteral("process-stop")), tr("Stop"), this);
+    m_stopAction->setToolTip(tr("Stop after the files being worked on now"));
+    m_fromFolder
+        = new QAction(QIcon::fromTheme(QStringLiteral("folder-open")), tr("Import from Folder…"), this);
+    m_fromFolder->setToolTip(tr("List the clips in a folder instead of a card"));
+    m_destinations = new QAction(QIcon::fromTheme(QStringLiteral("configure")), tr("Destinations…"), this);
+    m_destinations->setToolTip(tr("Choose where originals and editing copies go, in Settings"));
+    m_separator = new QAction(this);
+    m_separator->setSeparator(true);
 
-    // Where things go, and a way to change it.
-    auto *whereRow = new QHBoxLayout;
+    // Where things go, and the cards found.
+    auto *top = new QVBoxLayout;
+    const int gap = style()->pixelMetric(QStyle::PM_LayoutHorizontalSpacing);
+    top->setContentsMargins(gap, gap, gap, gap);
     m_where = new QLabel(this);
     m_where->setWordWrap(true);
     m_where->setTextFormat(Qt::RichText);
-    whereRow->addWidget(m_where, 1);
-    auto *change = new QPushButton(tr("Change…"), this);
-    whereRow->addWidget(change, 0, Qt::AlignVCenter);
-    layout->addLayout(whereRow);
+    m_where->setForegroundRole(QPalette::PlaceholderText);
+    top->addWidget(m_where);
 
     m_setup = new KMessageWidget(
         tr("Choose where originals go (a folder on your NAS) and where editing copies go, in Settings."),
@@ -169,12 +196,13 @@ void ImportPage::build()
     auto *setupAction = new QAction(tr("Settings…"), m_setup);
     m_setup->addAction(setupAction);
     m_setup->hide();
-    layout->addWidget(m_setup);
+    top->addWidget(m_setup);
 
-    // Cards found, and a folder instead.
+    // Cards found, or the folder listed.
     m_sources = new QHBoxLayout;
-    m_sources->setSpacing(8);
-    layout->addLayout(m_sources);
+    top->addLayout(m_sources);
+    layout->addLayout(top);
+    layout->addWidget(new KSeparator(this));
 
     m_views = new QStackedWidget(this);
     m_empty = new QWidget(m_views);
@@ -192,7 +220,12 @@ void ImportPage::build()
             = new QLabel(tr("Ghost Run finds it as soon as it's mounted. Or import from a folder."), m_empty);
         how->setAlignment(Qt::AlignCenter);
         how->setWordWrap(true);
+        how->setForegroundRole(QPalette::PlaceholderText);
         v->addWidget(how);
+        auto *pick = new QToolButton(m_empty);
+        pick->setDefaultAction(m_fromFolder);
+        pick->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        v->addWidget(pick, 0, Qt::AlignHCenter);
         v->addStretch();
     }
     m_views->addWidget(m_empty);
@@ -203,24 +236,29 @@ void ImportPage::build()
     m_result = new KMessageWidget(m_listArea);
     m_result->setWordWrap(true);
     m_result->setCloseButtonVisible(false);
-    m_retry = new QAction(tr("Try again"), m_result);
-    m_openNas = new QAction(tr("Open NAS folder"), m_result);
+    m_retry = new QAction(QIcon::fromTheme(QStringLiteral("view-refresh")), tr("Try Again"), m_result);
+    m_openNas = new QAction(QIcon::fromTheme(QStringLiteral("folder-open")), tr("Open NAS Folder"), m_result);
     m_showLibrary = new QAction(tr("Show in Library"), m_result);
     m_result->hide();
     area->addWidget(m_result);
     auto *scroll = new QScrollArea(m_listArea);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setBackgroundRole(QPalette::Base);
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto *listWidget = new QWidget(scroll);
+    listWidget->setBackgroundRole(QPalette::Base);
     m_list = new QVBoxLayout(listWidget);
-    m_list->setSpacing(2);
+    m_list->setSpacing(0);
     m_list->addStretch();
     scroll->setWidget(listWidget);
     area->addWidget(scroll, 1);
     m_views->addWidget(m_listArea);
     layout->addWidget(m_views, 1);
 
+    layout->addWidget(new KSeparator(this));
     auto *footer = new QHBoxLayout;
+    footer->setContentsMargins(gap, gap / 2, gap, gap / 2);
     m_summary = new QLabel(this);
     m_summary->setWordWrap(true);
     footer->addWidget(m_summary, 1);
@@ -229,11 +267,6 @@ void ImportPage::build()
         tr("Local copies are removed once the originals are verified on the NAS, unless kept. "
            "Kept clips get a proxy too."));
     footer->addWidget(m_keepAll);
-    m_stop = new QPushButton(tr("Stop"), this);
-    footer->addWidget(m_stop);
-    m_import = new QPushButton(tr("Import"), this);
-    m_import->setDefault(true);
-    footer->addWidget(m_import);
     layout->addLayout(footer);
     m_progress = new QProgressBar(this);
     m_progress->setRange(0, 1000);
@@ -241,12 +274,13 @@ void ImportPage::build()
     m_progress->hide();
     layout->addWidget(m_progress);
 
-    connect(change, &QPushButton::clicked, this, &ImportPage::wantSettings);
+    connect(m_destinations, &QAction::triggered, this, &ImportPage::wantSettings);
     connect(setupAction, &QAction::triggered, this, &ImportPage::wantSettings);
-    connect(m_import, &QPushButton::clicked, this, [this] { startImport(); });
-    connect(m_stop, &QPushButton::clicked, this, [this] {
+    connect(m_fromFolder, &QAction::triggered, this, [this] { chooseFolder(); });
+    connect(m_importAction, &QAction::triggered, this, [this] { startImport(); });
+    connect(m_stopAction, &QAction::triggered, this, [this] {
         m_cancel.request();
-        m_stop->setEnabled(false);
+        m_stopAction->setEnabled(false);
         m_summary->setText(tr("Stopping after the files being worked on now…"));
     });
     connect(m_keepAll, &QCheckBox::toggled, this, [this](bool on) {
@@ -338,7 +372,7 @@ void ImportPage::scan(const QString &source)
 void ImportPage::begin(Busy busy)
 {
     m_state.busy = busy;
-    m_stop->setEnabled(true);
+    m_stopAction->setEnabled(true);
     refresh();
 }
 
@@ -542,25 +576,53 @@ void ImportPage::fill()
     }
     QWidget *parent = m_list->parentWidget();
     int at = 0;
+    m_days.clear();
     for (const auto &[day, list] : byDay(m_state.candidates)) {
-        auto *title = heading(dayHeading(day, list, m_state.imported), parent);
-        title->setContentsMargins(8, 8, 0, 4);
-        m_list->insertWidget(at++, title);
+        // The day's heading ticks or unticks all its new clips.
+        auto *title = new QCheckBox(dayHeading(day, list, m_state.imported), parent);
+        QFont bold = title->font();
+        bold.setBold(true);
+        title->setFont(bold);
+        title->setContentsMargins(0, 0, 0, 0);
+        auto *box = new QWidget(parent);
+        auto *h = new QHBoxLayout(box);
+        const int gap = style()->pixelMetric(QStyle::PM_LayoutHorizontalSpacing);
+        h->setContentsMargins(gap, gap * 2, gap, gap / 2);
+        h->addWidget(title);
+        m_list->insertWidget(at++, box);
+        Day d {title, {}};
         for (const Candidate *c : list) {
+            if (!m_state.imported.contains(c->relative)) {
+                d.clips.append(c->relative);
+            }
             m_list->insertWidget(at++, clipRow(*c));
         }
+        title->setEnabled(!d.clips.isEmpty());
+        connect(title, &QCheckBox::clicked, this, [this, clips = d.clips](bool) {
+            // A part-ticked or unticked day ticks all; a ticked one unticks.
+            const bool all
+                = std::ranges::all_of(clips, [this](const QString &c) { return m_state.ticked.contains(c); });
+            for (const QString &c : clips) {
+                if (all) {
+                    m_state.ticked.remove(c);
+                } else {
+                    m_state.ticked.insert(c);
+                }
+            }
+            refresh();
+        });
+        m_days.push_back(std::move(d));
     }
     updateProgress();
 }
 
 QWidget *ImportPage::clipRow(const Candidate &clip)
 {
-    auto *row = new QFrame(m_list->parentWidget());
-    row->setFrameShape(QFrame::StyledPanel);
+    auto *row = new ClickRow(m_list->parentWidget());
     row->setToolTip(joined(m_state.source.value_or(QString()), clip.relative));
     auto *line = new QHBoxLayout(row);
-    line->setContentsMargins(8, 4, 8, 4);
-    line->setSpacing(12);
+    const int gap = style()->pixelMetric(QStyle::PM_LayoutHorizontalSpacing);
+    line->setContentsMargins(gap, gap / 2, gap, gap / 2);
     const QString name = QFileInfo(clip.relative).fileName();
     const auto onNas = m_state.imported.find(clip.relative);
 
@@ -572,7 +634,8 @@ QWidget *ImportPage::clipRow(const Candidate &clip)
     line->addWidget(r.check);
     r.thumb = new QLabel(row);
     r.thumb->setFixedSize(ThumbSize);
-    r.thumb->setStyleSheet(QStringLiteral("background: palette(dark);"));
+    r.thumb->setAutoFillBackground(true);
+    r.thumb->setBackgroundRole(QPalette::Dark);
     line->addWidget(r.thumb);
     auto *texts = new QVBoxLayout;
     texts->setSpacing(2);
@@ -591,10 +654,7 @@ QWidget *ImportPage::clipRow(const Candidate &clip)
         r.status->setText(tr("New"));
     }
     line->addWidget(r.status);
-    r.keep = new QToolButton(row);
-    r.keep->setText(tr("Keep here"));
-    r.keep->setCheckable(true);
-    r.keep->setAutoRaise(true);
+    r.keep = new QCheckBox(tr("Keep here"), row);
     r.keep->setToolTip(tr("Keep this clip's local copy after the import, with a proxy, to edit now"));
     r.keep->setAccessibleName(tr("Keep %1 here to edit").arg(name));
     line->addWidget(r.keep);
@@ -609,7 +669,13 @@ QWidget *ImportPage::clipRow(const Candidate &clip)
             tick(relative, on);
         }
     });
-    connect(r.keep, &QToolButton::toggled, this, [this, relative](bool on) {
+    // A click on the row (not on its boxes) ticks it.
+    row->clicked = [check = r.check] {
+        if (check->isEnabled()) {
+            check->toggle();
+        }
+    };
+    connect(r.keep, &QCheckBox::toggled, this, [this, relative](bool on) {
         if (!m_syncing) {
             keepHere(relative, on);
         }
@@ -694,19 +760,6 @@ void ImportPage::fillSources()
         l->setToolTip(*m_state.source);
         m_sources->addWidget(l);
     }
-    auto *pick = new QPushButton(tr("From a folder…"), this);
-    pick->setEnabled(idle);
-    connect(pick, &QPushButton::clicked, this, [this] { chooseFolder(); });
-    m_sources->addWidget(pick);
-    if (const auto source = m_state.source) {
-        auto *rescan = new QToolButton(this);
-        rescan->setIcon(QIcon::fromTheme(QStringLiteral("view-refresh")));
-        rescan->setToolTip(tr("Read the card again"));
-        rescan->setAccessibleName(tr("Read the card again"));
-        rescan->setEnabled(idle);
-        connect(rescan, &QToolButton::clicked, this, [this, path = *source] { scan(path); });
-        m_sources->addWidget(rescan);
-    }
     m_sources->addStretch();
 }
 
@@ -751,12 +804,13 @@ void ImportPage::refresh()
     for (const Candidate *c : clips(m_state.candidates)) {
         ticked += m_state.ticked.contains(c->relative) ? 1 : 0;
     }
-    m_stop->setVisible(!idle);
+    m_stopAction->setVisible(!idle);
+    m_fromFolder->setEnabled(idle);
     m_keepAll->setVisible(listing && ticked > 0);
     m_keepAll->setEnabled(idle);
     m_progress->setVisible(m_state.busy == Busy::Importing);
-    m_import->setEnabled(idle && configured && ticked > 0);
-    m_import->setText(importLabel(ticked));
+    m_importAction->setEnabled(idle && configured && ticked > 0);
+    m_importAction->setText(importLabel(ticked));
     if (idle) {
         m_summary->setText(summaryText(m_state));
     }
@@ -780,22 +834,32 @@ void ImportPage::syncKeeps()
         it->keep->setChecked(kept.contains(it.key()));
         it->keep->setEnabled(idle && !m_state.keepAll);
     }
+    for (const Day &d : m_days) {
+        const auto n
+            = std::ranges::count_if(d.clips, [this](const QString &c) { return m_state.ticked.contains(c); });
+        d.box->setCheckState(n == 0   ? Qt::Unchecked
+                : n == d.clips.size() ? Qt::Checked
+                                      : Qt::PartiallyChecked);
+        d.box->setEnabled(idle && !d.clips.isEmpty());
+    }
     m_syncing = false;
 }
 
 QList<QAction *> ImportPage::toolbarActions() const
 {
-    return {};
+    return {m_importAction, m_stopAction, m_fromFolder, m_separator, m_destinations};
 }
 
 bool ImportPage::canReload() const
 {
-    return false;
+    return m_state.idle() && m_state.source.has_value();
 }
 
 void ImportPage::reloadPage()
 {
-    (void)this;
+    if (const auto source = m_state.source; source && m_state.idle()) {
+        scan(*source);
+    }
 }
 
 bool ImportPage::findInPage()

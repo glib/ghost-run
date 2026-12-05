@@ -43,7 +43,9 @@
 #include <set>
 #include <vector>
 
-class QButtonGroup;
+class KActionMenu;
+class QAction;
+class QTabBar;
 class QLabel;
 class QLineEdit;
 class QTreeWidget;
@@ -159,7 +161,7 @@ private:
     void bringBackDialog();
     void confirmBringBack(const std::shared_ptr<videospage::Found> &found);
     void startBringBack(const std::shared_ptr<videospage::Found> &found, bool proxies);
-    void say(const QString &text);
+    void say(const QString &text, bool error = false);
 
     Shared *m_shared;
     std::vector<library::videos::Video> m_videos;
@@ -198,16 +200,19 @@ private:
     std::unique_ptr<Runner> m_reader;
 
     QTreeWidget *m_list = nullptr;
-    QToolButton *m_showVideos = nullptr;
-    QToolButton *m_showProjects = nullptr;
-    QButtonGroup *m_switch = nullptr;
+    QTabBar *m_tabs = nullptr;
+    QLineEdit *m_searchBox = nullptr;
+    QAction *m_newVideo = nullptr;
     QLabel *m_note = nullptr;
     QStackedWidget *m_stack = nullptr;
     QScrollArea *m_scroll = nullptr;
     QWidget *m_bar = nullptr;
-    QToolButton *m_resolveMenu = nullptr;
+    KActionMenu *m_resolveMenu = nullptr;
     QLabel *m_resolveLine = nullptr;
-    QLabel *m_status = nullptr;
+    /// The last thing said (also in the window's status bar).
+    QString m_status;
+    /// The video whose form shows.
+    std::optional<std::int64_t> m_detailId;
 };
 
 } // namespace ghostrun::app

@@ -23,6 +23,7 @@
 #include <functional>
 #include <optional>
 
+class KActionMenu;
 class KMessageWidget;
 class QLabel;
 class QListWidget;
@@ -91,7 +92,7 @@ private:
     void askDelete();
     void askTarget();
     void moveTicked();
-    void say(const QString &text);
+    void say(const QString &text, bool error = false);
 
     Shared *m_shared;
     std::optional<timer::TimerDatabase> m_db;
@@ -110,14 +111,20 @@ private:
     QLabel *m_pb = nullptr;
     QLabel *m_latest = nullptr;
     QLabel *m_target = nullptr;
-    QPushButton *m_targetButton = nullptr;
+    QAction *m_targetAction = nullptr;
+    QAction *m_separator = nullptr;
+    QAction *m_moveTo = nullptr;
+    QAction *m_ignore = nullptr;
+    QAction *m_include = nullptr;
+    QAction *m_render = nullptr;
+    KActionMenu *m_toResolve = nullptr;
+    QAction *m_remove = nullptr;
     trackchart::Widget *m_chart = nullptr;
     QLabel *m_legend = nullptr;
     QLabel *m_gaps = nullptr;
-    QWidget *m_actions = nullptr;
     QLabel *m_selected = nullptr;
     QTableWidget *m_board = nullptr;
-    QLabel *m_status = nullptr;
+    QString m_status;
 };
 
 } // namespace ghostrun::app
